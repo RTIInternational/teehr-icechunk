@@ -109,7 +109,7 @@ def plan_reads(
     lead_dim = list(fixed)[-1] if fixed else dim
     members_together = MEMBER in fixed and layout.get(MEMBER, (1, 1))[0] >= len(fixed[MEMBER])
     members = len(fixed[MEMBER]) if members_together else 1
-    unit, shard = layout.get(lead_dim, (1, 1))
+    chunk, shard = layout.get(lead_dim, (1, 1))
     chunk_shape = (layout[y_dim][0], layout[x_dim][0]) if y_dim in layout else None
     reads = [(read_size(r), read_size(c), len(p)) for r, c, p in chunk_reads(rows, cols, chunk_shape)]
     read_pixels = max(r * c for r, c, _ in reads)
@@ -120,14 +120,15 @@ def plan_reads(
         per_step = read_pixels * da.dtype.itemsize * 2 + read_weighted * da.dtype.itemsize + 16 * n_zones
         return int(steps * per_step + min(steps, MAX_SLICE_STEPS) * read_weighted * AVERAGING_BYTES_PER_PIXEL)
 
-    unit_steps = unit * members
-    if batch_bytes(unit_steps) > budget:
+    # The smallest read: one inner chunk along the lead (or append) axis, for every member read together
+    block_steps = chunk * members
+    if batch_bytes(block_steps) > budget:
         logger.warning(
-            f"One read unit ({unit_steps} steps) needs {batch_bytes(unit_steps) / 1e9:.1f} GB, "
+            f"One read block ({block_steps} steps) needs {batch_bytes(block_steps) / 1e9:.1f} GB, "
             f"over task_memory_gb={task_memory_gb}."
         )
-    units = max(1, int(budget // batch_bytes(unit_steps)))
-    lead_steps = unit * units
+    blocks = max(1, int(budget // batch_bytes(block_steps)))
+    lead_steps = chunk * blocks
     if lead_steps >= shard:
         lead_steps = lead_steps // shard * shard
 
