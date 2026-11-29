@@ -69,7 +69,7 @@ def test_members_in_one_chunk_are_batched_together():
 
 
 def test_members_chunked_separately_may_be_split():
-    """With one member per chunk, a one-unit budget gives batches of one member's lead chunk."""
+    """With one member per chunk, a one-block budget gives batches of one member's lead chunk."""
     da = _forecast(member_chunk=1)
     fixed = {rc.MEMBER: np.array(MEMBERS), rc.LEAD_TIME: np.array(LEADS)}
     steps = pd.MultiIndex.from_product([CYCLES, MEMBERS, LEADS], names=[rc.REFERENCE_TIME, *fixed])
