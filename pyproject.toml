@@ -13,9 +13,8 @@ classifiers = [
 ]
 # No Prefect, teehr or Spark here; formats and orchestrators are extras.
 dependencies = [
-    "icechunk>=2.1.2,<2.2",
-    # xarray 2026.9 breaks icechunk 2.1's to_icechunk (it passes the removed `synchronizer` argument)
-    "xarray<2026.9",
+    "icechunk>=2.4.1,<2.5",
+    "xarray>=2025.6",
     "zarr>=3.1,<4",
     "numpy>=2.2",
     # The client images run pandas 2 (through teehr); pandas 3 is untested
