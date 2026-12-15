@@ -9,7 +9,8 @@ import xarray as xr
 from obstore.store import from_url
 from obspec_utils.registry import ObjectStoreRegistry
 from virtualizarr import open_virtual_dataset
-from virtualizarr.manifests import ManifestArray
+from virtualizarr.manifests import ChunkManifest, ManifestArray
+from virtualizarr.manifests.manifest import MISSING_CHUNK_PATH
 from zarr.core.metadata import ArrayV3Metadata
 import virtualizarr as vz
 import icechunk as ic
@@ -354,27 +355,43 @@ def create_virtual_xarray_dataset(
     return xr.concat(list(virtual_datasets.values()), dim=concat_dim, **kwargs)
 
 
+def _without_empty_refs(manifest: ChunkManifest) -> ChunkManifest:
+    """``manifest`` with zero-length references marked missing.
+
+    A sparse GeoTIFF doesn't store tiles that hold only nodata, and VirtualTIFF refers to them with length 0. Icechunk
+    refuses zero-length chunks, so they are left out and read as the fill value, as GDAL reads them as nodata.
+    """
+    empty = (manifest._lengths == 0) & (manifest._paths != MISSING_CHUNK_PATH)
+    if not empty.any():
+        return manifest
+    paths = manifest._paths.copy()
+    paths[empty] = MISSING_CHUNK_PATH
+    return ChunkManifest.from_arrays(
+        paths=paths, offsets=manifest._offsets, lengths=manifest._lengths, inlined=manifest._inlined
+    )
+
+
 def align_virtual_fill_values(virtual_ds: xr.Dataset) -> xr.Dataset:
-    """Set each virtual data variable's zarr fill_value to its CF _FillValue.
+    """Make chunks absent from each virtual data variable's manifest read as its CF _FillValue.
 
     VirtualiZarr's HDF parser carries HDF5's storage fill (e.g. 0) into fill_value while the
     CF attribute holds the real missing marker (e.g. -999999), so chunks absent from the
     manifest would read as valid data. Mirrors teehr's ``_fix_fill_values`` for kerchunk refs.
+    Zero-length references (unstored GeoTIFF tiles) become absent chunks too.
     """
     virtual_ds = virtual_ds.copy()
     for name, var in virtual_ds.data_vars.items():
         if not isinstance(var.data, ManifestArray) or var.dtype.kind not in "fiu":
             continue
-        cf_fill = var.attrs.get("_FillValue", var.attrs.get("missing_value"))
-        if cf_fill is None:
-            continue
-        if isinstance(cf_fill, str):  # float fill attrs are base64-encoded little-endian doubles
-            cf_fill = struct.unpack("<d", base64.b64decode(cf_fill))[0]
         metadata = var.data.metadata.to_dict()
-        metadata["fill_value"] = cf_fill
+        cf_fill = var.attrs.get("_FillValue", var.attrs.get("missing_value"))
+        if cf_fill is not None:
+            if isinstance(cf_fill, str):  # float fill attrs are base64-encoded little-endian doubles
+                cf_fill = struct.unpack("<d", base64.b64decode(cf_fill))[0]
+            metadata["fill_value"] = cf_fill
         virtual_ds[name] = var.copy(data=ManifestArray(
             metadata=ArrayV3Metadata.from_dict(metadata),
-            chunkmanifest=var.data.manifest,
+            chunkmanifest=_without_empty_refs(var.data.manifest),
         ))
     return virtual_ds
 
