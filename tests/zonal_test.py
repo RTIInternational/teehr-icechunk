@@ -1,4 +1,4 @@
-"""Zonal segments: weights and schema files, segment planning, and staged means equal to the kernel's."""
+"""Zonal segments: weights files, segment planning, and staged means equal to the kernel's."""
 import geopandas as gpd
 import numpy as np
 import pandas as pd
@@ -10,7 +10,8 @@ import xarray as xr
 
 from teehr_icechunk import repo_const as rc
 from teehr_icechunk import zonal
-from teehr_icechunk.mean_areal_kernel import GridWeights, mean_areal_block
+from teehr_icechunk.mean_areal_kernel import mean_areal_block
+from teehr_icechunk.outputs import ParquetOutputs, conform
 from teehr_icechunk.segments import Segment
 from teehr_icechunk.weights import build_weights_matrix
 
@@ -32,10 +33,9 @@ def _weights(shape, seed=0):
         rows += list(rng.integers(0, shape[0], n))
         cols += list(rng.integers(0, shape[1], n))
         ids += [zone] * n
-    df = pd.DataFrame({"location_id": ids, "row": rows, "col": cols}).drop_duplicates(["location_id", "row", "col"])
+    df = pd.DataFrame({"location_key": ids, "row": rows, "col": cols}).drop_duplicates(["location_key", "row", "col"])
     df["weight"] = rng.uniform(0.1, 1.0, len(df))
-    matrix, r, c, loc = build_weights_matrix(df)
-    return GridWeights(matrix.tocsc(), r, c, loc)
+    return build_weights_matrix(df)
 
 
 def _analysis():
@@ -59,30 +59,44 @@ def _forecast():
 
 
 def _stage(tmp_path, weights):
+    """Weights for the segments, and legacy-shaped Parquet outputs."""
     zonal.save_weights(tmp_path / zonal.WEIGHTS_FILE, weights)
-    zonal.save_schema(tmp_path / zonal.SCHEMA_FILE, SCHEMA)
+    outputs = ParquetOutputs(str(tmp_path / "out"), renames={"location_key": "location_id"})
+    outputs.save_schema(SCHEMA)
+    return outputs
 
 
-def _read_segments(tmp_path, segments):
-    tables = [pq.read_table(p) for s in segments for p in sorted(zonal.segment_dir(tmp_path, s).glob("*.parquet"))]
+def _read_segments(outputs, segments):
+    tables = [pq.read_table(p) for s in segments for p in sorted(outputs.segment_dir(s).glob("*.parquet"))]
     return pa.concat_tables(tables).to_pandas()
+
+
+def _legacy(table):
+    """A kernel table shaped as the legacy outputs write it."""
+    return conform(table.rename_columns(["location_id" if n == "location_key" else n for n in table.column_names]),
+                   SCHEMA)
 
 
 def _sorted(df, keys):
     return df.sort_values(keys).reset_index(drop=True)
 
 
-def test_weights_and_schema_round_trip(tmp_path):
-    """Weights and the output schema load back exactly as saved."""
+@pytest.mark.parametrize("layers", [False, True])
+def test_weights_round_trip(tmp_path, layers):
+    """Weights load back exactly as saved, with their layers when they have them."""
     weights = _weights((16, 12))
+    if layers:
+        weights = type(weights)(weights.matrix, weights.rows, weights.cols, weights.location_keys,
+                                np.array(["l1", "l1", "l2"], dtype=object))
     zonal.save_weights(tmp_path / "w.npz", weights)
-    zonal.save_schema(tmp_path / "s.arrow", SCHEMA)
     loaded = zonal.load_weights(tmp_path / "w.npz")
     assert (loaded.matrix != weights.matrix).nnz == 0
     np.testing.assert_array_equal(loaded.rows, weights.rows)
     np.testing.assert_array_equal(loaded.cols, weights.cols)
-    assert list(loaded.location_ids) == list(weights.location_ids)
-    assert zonal.load_schema(tmp_path / "s.arrow") == SCHEMA
+    assert list(loaded.location_keys) == list(weights.location_keys)
+    assert (loaded.layers is None) == (not layers)
+    if layers:
+        assert list(loaded.layers) == ["l1", "l1", "l2"]
 
 
 def test_segments_hold_whole_append_chunks():
@@ -95,34 +109,34 @@ def test_segments_hold_whole_append_chunks():
 def test_analysis_segments_equal_the_kernel(tmp_path):
     """Means staged by segments (several blocks each, in worker processes) equal one kernel call over every step."""
     da, weights = _analysis(), _weights((16, 12))
-    _stage(tmp_path, weights)
+    outputs = _stage(tmp_path, weights)
     work = zonal.ZonalWork(
-        da, TIMES, "time", {}, "y", "x", str(tmp_path), task_memory_gb=2e-6,
+        da, TIMES, "time", {}, "y", "x", str(tmp_path), task_memory_gb=2e-6, outputs=outputs,
         kernel_kwargs={"min_coverage": 0.5, "constants": {"configuration_name": "c", "variable_name": "v"}},
     )
     segments = zonal.plan_zonal_segments(da, TIMES, "time", segment_steps=24)
     for segment in segments:
         work(segment)
 
-    got = _read_segments(tmp_path, segments)
-    expected = mean_areal_block(
+    got = _read_segments(outputs, segments)
+    expected = _legacy(mean_areal_block(
         da, weights, "y", "x", zonal.step_columns(TIMES, "time"), min_coverage=0.5,
-        constants={"configuration_name": "c", "variable_name": "v"}, schema=SCHEMA,
-    ).to_pandas()
+        constants={"configuration_name": "c", "variable_name": "v"},
+    )).to_pandas()
     keys = ["value_time", "location_id"]
     pd.testing.assert_frame_equal(_sorted(got, keys), _sorted(expected, keys))
-    assert len(list(zonal.segment_dir(tmp_path, segments[0]).glob("*.parquet"))) > 1
+    assert len(list(outputs.segment_dir(segments[0]).glob("*.parquet"))) > 1
 
 
 def test_forecast_segments_equal_the_kernel(tmp_path):
     """A forecast's members and leads, named by the window each lead covers, as one kernel call gives them."""
     da, weights = _forecast(), _weights((10, 10), seed=3)
-    _stage(tmp_path, weights)
+    outputs = _stage(tmp_path, weights)
     fixed = {rc.MEMBER: np.array(MEMBERS), rc.LEAD_TIME: np.array(LEADS)}
     written = pd.MultiIndex.from_product([CYCLES, MEMBERS, LEADS], names=[rc.REFERENCE_TIME, rc.MEMBER, rc.LEAD_TIME])
     lead_names = {3: "t_3hr_max", 6: "t_6hr_max", 9: "t_3hr_max", 12: "t_6hr_max"}
     work = zonal.ZonalWork(
-        da, written, rc.REFERENCE_TIME, fixed, "y", "x", str(tmp_path), task_memory_gb=1e-5,
+        da, written, rc.REFERENCE_TIME, fixed, "y", "x", str(tmp_path), task_memory_gb=1e-5, outputs=outputs,
         lead_names=lead_names, kernel_kwargs={"offset": -273.15, "constants": {"configuration_name": "c"}},
     )
     segments = zonal.plan_zonal_segments(da, written, rc.REFERENCE_TIME, segment_steps=2)
@@ -130,11 +144,11 @@ def test_forecast_segments_equal_the_kernel(tmp_path):
     for segment in segments:
         work(segment)
 
-    got = _read_segments(tmp_path, segments)
-    expected = mean_areal_block(
+    got = _read_segments(outputs, segments)
+    expected = _legacy(mean_areal_block(
         da, weights, "y", "x", zonal.step_columns(written, rc.REFERENCE_TIME, lead_names), offset=-273.15,
-        constants={"configuration_name": "c"}, schema=SCHEMA,
-    ).to_pandas()
+        constants={"configuration_name": "c"},
+    )).to_pandas()
     keys = ["reference_time", "member", "value_time", "location_id"]
     pd.testing.assert_frame_equal(_sorted(got, keys), _sorted(expected, keys))
     assert set(got["variable_name"]) == {"t_3hr_max", "t_6hr_max"}
@@ -143,16 +157,15 @@ def test_forecast_segments_equal_the_kernel(tmp_path):
 def test_a_rerun_segment_replaces_its_parts(tmp_path):
     """Parts left by an earlier attempt are removed before a segment runs again."""
     da, weights = _analysis(), _weights((16, 12))
-    _stage(tmp_path, weights)
+    outputs = _stage(tmp_path, weights)
     segment = Segment(TIMES[0], TIMES[11])
-    stale = zonal.segment_dir(tmp_path, segment)
+    stale = outputs.segment_dir(segment)
     stale.mkdir(parents=True)
     (stale / "part-99999.parquet").write_bytes(b"stale")
-    zonal.ZonalWork(da, TIMES, "time", {}, "y", "x", str(tmp_path), task_memory_gb=1.0)(segment)
+    zonal.ZonalWork(da, TIMES, "time", {}, "y", "x", str(tmp_path), task_memory_gb=1.0, outputs=outputs)(segment)
     assert not (stale / "part-99999.parquet").exists()
-    expected = mean_areal_block(da.isel(time=slice(0, 12)), weights, "y", "x",
-                                zonal.step_columns(TIMES[:12], "time"), schema=SCHEMA)
-    assert len(_read_segments(tmp_path, [segment])) == expected.num_rows
+    expected = mean_areal_block(da.isel(time=slice(0, 12)), weights, "y", "x", zonal.step_columns(TIMES[:12], "time"))
+    assert len(_read_segments(outputs, [segment])) == expected.num_rows
 
 
 def _grid(ascending: bool):
@@ -179,15 +192,15 @@ def test_weights_index_the_stored_grid(ascending):
     da = _grid(ascending)
     got = zonal.weights_for_grid(da, _polygons(), x_dim="longitude", y_dim="latitude", key="id")
     lat = da.latitude.values
-    sq = got[got.location_id == "sq"]
+    sq = got[got.location_key == "sq"]
     assert len(sq) == 4 and np.allclose(sq.fraction_covered, 1.0)
     assert set(lat[sq.row]) == {44.5, 45.5} and set(sq.col) == {2, 3}
-    half = got[got.location_id == "half"]
+    half = got[got.location_key == "half"]
     assert len(half) == 1 and np.isclose(half.fraction_covered.iloc[0], 0.5)
     assert lat[half.row.iloc[0]] == 42.5 and half.col.iloc[0] == 6
-    assert "outside" not in set(got.location_id)
+    assert "outside" not in set(got.location_key)
     # The bowtie is repaired into its two triangles over the corner pixel (0..1 E, 40..41 N)
-    bowtie = got[got.location_id == "bowtie"]
+    bowtie = got[got.location_key == "bowtie"]
     assert lat[bowtie.row.iloc[0]] == 40.5 and bowtie.col.iloc[0] == 0
     assert np.isclose(bowtie.fraction_covered.sum(), 0.5)
 

@@ -115,6 +115,40 @@ def mapping_from_attrs(attrs: dict) -> Optional[TeehrMapping]:
     )
 
 
+def resolve_teehr_mapping(
+    name: str,
+    attrs: dict,
+    mapping: Optional[TeehrMapping] = None,
+    *,
+    variable_name: Optional[str] = None,
+    unit_name: Optional[str] = None,
+    value_scale: float = 1.0,
+    value_offset: float = 0.0,
+) -> TeehrMapping:
+    """The TEEHR variable to write the stored variable ``name`` as: from ``variable_name`` and ``unit_name`` when
+    given, else ``mapping``, else its ``teehr:*`` ``attrs``.
+
+    ``variable_name`` with ``unit_name`` (and ``value_scale``/``value_offset``) override the mapping. They're judged
+    by value, not by which were passed, since forms (e.g. Prefect's) send every field, defaults included.
+    """
+    if variable_name is not None:
+        if unit_name is None:
+            raise ValueError("Set unit_name (and value_scale) with variable_name.")
+        return TeehrMapping(
+            unit=Unit(name=unit_name, long_name=unit_name),
+            variable=Variable(name=variable_name, long_name=attrs.get("long_name", variable_name)),
+            scale=value_scale,
+            offset=value_offset,
+        )
+    if unit_name is not None or value_scale != 1.0 or value_offset != 0.0:
+        raise ValueError("Set variable_name with unit_name, value_scale or value_offset.")
+    mapping = mapping or mapping_from_attrs(attrs)
+    if mapping is None:
+        raise ValueError(f"'{name}' has no teehr mapping; set variable_name, unit_name and value_scale.")
+    mapping.check_units(name, attrs.get("units"))
+    return mapping
+
+
 def lead_variable_names(leads, mapping: TeehrMapping, attrs: dict) -> dict:
     """Each lead's TEEHR variable name, by the hours its value covers (``window_hours`` of the variable's ``attrs``).
 

@@ -76,7 +76,7 @@ jobs:
           import importlib, sys
           modules = ["virtual_datasets", "geozarr", "ingest", "ref_ingest", "parser_refs", "sources.gefs_reforecast",
                      "sources.aorc", "sources.dynamical", "sources.nwm.forcing",
-                     "weights", "mean_areal_kernel", "mean_areal_plan", "zonal"]
+                     "weights", "mean_areal_kernel", "mean_areal_plan", "zonal", "outputs", "mean_areal"]
           for name in modules:
               importlib.import_module(f"teehr_icechunk.{name}")
           leaked = sorted({m.split(".")[0] for m in sys.modules} & {"prefect", "teehr", "pyspark"})
