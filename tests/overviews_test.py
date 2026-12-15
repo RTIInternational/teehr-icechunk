@@ -32,7 +32,7 @@ def test_overview_levels_match_xarray_coarsen(factors):
 
 
 def test_overview_factors_each_a_multiple_of_the_previous():
-    kwargs = {"configuration_name": "r", "dest_bucket": "b", "base_prefix": "p"}
+    kwargs = {"repo_name": "r", "dest_bucket": "b", "base_prefix": "p"}
     BuildOverviewsDataInput(overview_factors=[3, 9], **kwargs)
     for bad in ([2, 3], [4, 2], [1, 2], []):
         with pytest.raises(ValueError):

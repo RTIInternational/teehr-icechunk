@@ -32,9 +32,9 @@ class BaseGriddedDataInput(BaseModel):
         default={"from_env": True},
         description="Extra keyword arguments passed to ic.s3_storage(bucket, prefix, **s3_storage_kwargs). Defaults to {'from_env': True}."
     )
-    configuration_name: str = Field(
+    repo_name: str = Field(
         ...,
-        description="IceChunk repository configuration name"
+        description="Name of the Icechunk repo: the last part of its path, {dest_bucket}/{base_prefix}/{repo_name}"
     )
     dest_bucket: str = Field(
         ...,
@@ -129,13 +129,13 @@ class BuildOverviewsDataInput(BaseGriddedDataInput, FanOutInput):
     source: Optional[GriddedSource] = Field(
         default=None,
         description=(
-            "The gridded data source; sets configuration_name and the overview packing. Or set configuration_name "
+            "The gridded data source; sets repo_name and the overview packing. Or set repo_name "
             "alone for a repo without a source here"
         )
     )
-    configuration_name: Optional[str] = Field(
+    repo_name: Optional[str] = Field(
         default=None,
-        description="IceChunk repository configuration name; derived from source when that is set"
+        description="Name of the Icechunk repo; derived from source when that is set"
     )
     overview_encoding: Optional[dict[str, PackedEncoding]] = Field(
         default=None,
@@ -160,12 +160,12 @@ class BuildOverviewsDataInput(BaseGriddedDataInput, FanOutInput):
     def _from_source(self) -> "BuildOverviewsDataInput":
         """The repository name and overview packing from the source, unless given."""
         if self.source is not None:
-            name = self.source.repository_name()
-            if self.configuration_name not in (None, name):
-                raise ValueError(f"configuration_name is derived from the source as {name!r}; got {self.configuration_name!r}.")
-            self.configuration_name = name
-        if self.configuration_name is None:
-            raise ValueError("Set source, or configuration_name.")
+            name = self.source.repo_name()
+            if self.repo_name not in (None, name):
+                raise ValueError(f"repo_name is derived from the source as {name!r}; got {self.repo_name!r}.")
+            self.repo_name = name
+        if self.repo_name is None:
+            raise ValueError("Set source, or repo_name.")
         if self.overview_encoding is None:
             self.overview_encoding = self.source.overview_encoding() if self.source is not None else {}
         return self
@@ -183,7 +183,7 @@ class IngestGriddedDataInput(BuildOverviewsDataInput):
 
     ``source`` selects the data source by its ``type``. Clients set the dataset fields' defaults (dims,
     kwargs, ...) for their sources; deployments for other sources override them. The
-    repository name (``configuration_name``), ``variable_names`` and ``append_dim`` are derived
+    repo name (``repo_name``), ``variable_names`` and ``append_dim`` are derived
     from the source and hidden from the flow's parameters.
     """
 
@@ -191,7 +191,7 @@ class IngestGriddedDataInput(BuildOverviewsDataInput):
         ...,
         description="The gridded data source, selected by its ``type``"
     )
-    configuration_name: SkipJsonSchema[Optional[str]] = None
+    repo_name: SkipJsonSchema[Optional[str]] = None
     variable_names: SkipJsonSchema[Optional[list[str]]] = None
     append_dim: SkipJsonSchema[Optional[str]] = None
 
@@ -273,7 +273,7 @@ class IngestGriddedDataInput(BuildOverviewsDataInput):
             return data
         source = _source_adapter(cls).validate_python(data["source"])
         derived = {
-            "configuration_name": source.repository_name(),
+            "repo_name": source.repo_name(),
             "variable_names": source.ingest_variables(),
             "append_dim": source.append_dim(),
         }

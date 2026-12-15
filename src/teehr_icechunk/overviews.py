@@ -26,7 +26,7 @@ def open_repo(args: BuildOverviewsDataInput) -> ic.Repository:
     """The run's repository, able to read its data group (``/references`` reads the source with the run's credentials)."""
     storage = gu.build_icechunk_s3_storage(
         bucket=args.dest_bucket,
-        prefix=f"{args.base_prefix}/{args.configuration_name}",
+        prefix=f"{args.base_prefix}/{args.repo_name}",
         **args.s3_storage_kwargs
     )
     source = getattr(args, "source", None)
@@ -54,7 +54,7 @@ def build_overviews(
         Run parameters; see BuildOverviewsDataInput for field descriptions.
     """
     repo = repo or open_repo(args)
-    logger.info(f"Icechunk repo opened at: {args.dest_bucket}/{args.base_prefix}/{args.configuration_name}.")
+    logger.info(f"Icechunk repo opened at: {args.dest_bucket}/{args.base_prefix}/{args.repo_name}.")
     store = repo.readonly_session("main").store
     # The repo's own shape, so a standalone run needs no forecast settings
     spec = read_grid_spec(store)

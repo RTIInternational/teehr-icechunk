@@ -145,7 +145,7 @@ def _analysis_source(prefix: str) -> GriddedSource:
         def time_origin(self):
             return ORIGIN
 
-        def repository_name(self):
+        def repo_name(self):
             return "golden"
 
         def ingest_variables(self):
@@ -272,7 +272,7 @@ def test_forecast_overviews_match_golden(tmp_path, monkeypatch, fan_out):
     segment when fanned out."""
     repo, _, _ = _local_repo(tmp_path)
     args = BuildOverviewsDataInput(
-        configuration_name="golden", dest_bucket="b", base_prefix="p", num_shard_chunks=2, time_batch_size=4,
+        repo_name="golden", dest_bucket="b", base_prefix="p", num_shard_chunks=2, time_batch_size=4,
         overview_factors=[2], overview_encoding={"RAINRATE": PackedEncoding(dtype="uint16", max_value=0.8, units="mm s^-1")},
         segment_steps=1,
     )

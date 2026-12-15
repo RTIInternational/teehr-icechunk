@@ -160,7 +160,7 @@ def write_references(
     if stored is None:
         attrs = {
             APPEND_DIM_ATTR: dim, TIME_ORIGIN_ATTR: origin.isoformat(), TIME_STEP_ATTR: pd.Timedelta(time_step).isoformat(),
-            CONFIGURATION_NAME_ATTR: args.configuration_name, TIMESERIES_TYPE_ATTR: source.timeseries_type(),
+            CONFIGURATION_NAME_ATTR: args.repo_name, TIMESERIES_TYPE_ATTR: source.timeseries_type(),
         }
         if fixed:
             attrs.update({FIXED_DIMS_ATTR: list(fixed), LAYOUT_VERSION_ATTR: FORECAST_LAYOUT_VERSION})

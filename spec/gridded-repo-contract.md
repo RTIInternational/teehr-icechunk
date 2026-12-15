@@ -60,7 +60,7 @@ forecast on the same grid line up with `analysis.sel(time=forecast.value_time)`.
 
 ## Variable attributes
 
-Besides `units` and `long_name`, each variable says how its values relate to time, following CF. Windows that restart during a forecast (GEFS: every 6 h, so 3 h and 6 h windows alternate) have no CF form, so a windowed variable also gives `window_reset_hours`:
+Variables keep the source's own names, units and values (e.g. NWM's `RAINRATE` in `mm s^-1`). Besides `units` and `long_name`, each variable says how its values relate to time, following CF. Windows that restart during a forecast (GEFS: every 6 h, so 3 h and 6 h windows alternate) have no CF form, so a windowed variable also gives `window_reset_hours`:
 
 | Attribute | Values | Meaning |
 |---|---|---|
@@ -68,6 +68,17 @@ Besides `units` and `long_name`, each variable says how its values relate to tim
 | `window_reset_hours` | integer hours, e.g. 6, or 0 | Windowed variables only: windows restart at multiples of this many hours after the cycle, so each covers the hours since the last multiple before its lead; 0 means they never restart, so each covers the hours since the cycle (e.g. an accumulation from the cycle) |
 
 For example, GEFS APCP at 0.25 degrees (`time: sum`, reset 6) covers 3 h at leads 3, 9, ... and 6 h at leads 6, 12, .... Readers that name or combine values by the hours they cover (`grid_spec.window_hours`) use these; a variable without them covers the hours since the lead before it.
+
+A variable may also say what it is in TEEHR's terms. The values stay as stored; these attributes name them and convert them:
+
+| Attribute | Meaning |
+|---|---|
+| `teehr:variable_name`, `teehr:variable_long_name` | TEEHR's variable |
+| `teehr:variables_by_interval` | Instead of `teehr:variable_name`, for a variable named by the hours each value covers: `{"<hours>": {"name": ..., "long_name": ...}}` |
+| `teehr:unit_name`, `teehr:unit_long_name` | TEEHR's unit, after conversion |
+| `teehr:scale`, `teehr:offset` | The conversion into that unit: `value * scale + offset` |
+
+Readers without them use the variable's own name and `units`, unconverted (a repo ingested before them, or someone else's).
 
 ## Spatial metadata
 
