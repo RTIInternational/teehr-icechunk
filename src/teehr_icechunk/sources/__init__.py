@@ -43,8 +43,8 @@ class GriddedSource(BaseModel, ABC):
         """First step of the source's record; the repo's time grid starts here."""
 
     @abstractmethod
-    def repository_name(self) -> str:
-        """IceChunk repository (configuration) name; teehr-valid (letters, digits, underscores)."""
+    def repo_name(self) -> str:
+        """Name of the source's Icechunk repo: letters, digits and underscores."""
 
     @abstractmethod
     def ingest_variables(self) -> list[str]:
@@ -52,7 +52,7 @@ class GriddedSource(BaseModel, ABC):
 
     def grid_name(self) -> str:
         """Grid (CRS, pixel size, extent) the source's data is on; sources sharing a grid share a name."""
-        return self.repository_name()
+        return self.repo_name()
 
     def overview_encoding(self) -> dict[str, PackedEncoding]:
         """Overview packing of each ingested variable, keyed by its own name, in its stored units.

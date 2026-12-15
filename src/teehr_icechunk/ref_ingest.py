@@ -47,7 +47,7 @@ def open_repo(args: IngestGriddedDataInput) -> ic.Repository:
     return gu.configure_icechunk_s3_repo(
         source.source_bucket,
         args.dest_bucket,
-        prefix=f"{args.base_prefix}/{args.configuration_name}",
+        prefix=f"{args.base_prefix}/{args.repo_name}",
         vc_credentials_kwargs=source.credentials(),
         vc_store_kwargs=source.virtual_store_kwargs,
         manifest_split=(args.append_dim, split) if split else None,
@@ -68,7 +68,7 @@ def prepare(repo: ic.Repository, args: IngestGriddedDataInput, end: pd.Timestamp
         origin, time_step = source.time_origin(), source.time_step
         attrs = {
             APPEND_DIM_ATTR: dim, TIME_ORIGIN_ATTR: origin.isoformat(), TIME_STEP_ATTR: pd.Timedelta(time_step).isoformat(),
-            CONFIGURATION_NAME_ATTR: args.configuration_name, TIMESERIES_TYPE_ATTR: source.timeseries_type(),
+            CONFIGURATION_NAME_ATTR: args.repo_name, TIMESERIES_TYPE_ATTR: source.timeseries_type(),
         }
         if fixed:
             attrs.update({FIXED_DIMS_ATTR: list(fixed), LAYOUT_VERSION_ATTR: FORECAST_LAYOUT_VERSION})

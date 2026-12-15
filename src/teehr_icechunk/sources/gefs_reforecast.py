@@ -118,7 +118,7 @@ class GEFSv12Reforecast(IndexSource):
     def time_origin(self) -> pd.Timestamp:
         return pd.Timestamp("2000-01-01")
 
-    def repository_name(self) -> str:
+    def repo_name(self) -> str:
         return f"gefs_v12_reforecast_{self.grid}"
 
     def grid_name(self) -> str:

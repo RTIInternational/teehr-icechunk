@@ -42,7 +42,7 @@ class FakeIndexSource(IndexSource):
     def time_origin(self) -> pd.Timestamp:
         return ORIGIN
 
-    def repository_name(self) -> str:
+    def repo_name(self) -> str:
         return "fake"
 
     def ingest_variables(self) -> list[str]:
@@ -185,7 +185,7 @@ class FakeParsedSource(ParsedSource):
     def time_origin(self) -> pd.Timestamp:
         return ORIGIN
 
-    def repository_name(self) -> str:
+    def repo_name(self) -> str:
         return "parsed"
 
     def ingest_variables(self) -> list[str]:
