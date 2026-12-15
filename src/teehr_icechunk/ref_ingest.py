@@ -14,6 +14,7 @@ import pandas as pd
 import zarr
 
 from teehr_icechunk import grid_utils as gu
+from teehr_icechunk import geozarr
 from teehr_icechunk import time_grid as tg
 from teehr_icechunk.models import IngestGriddedDataInput
 from teehr_icechunk.refs import write_virtual_refs
@@ -72,7 +73,7 @@ def prepare(repo: ic.Repository, args: IngestGriddedDataInput, end: pd.Timestamp
         if fixed:
             attrs.update({FIXED_DIMS_ATTR: list(fixed), LAYOUT_VERSION_ATTR: FORECAST_LAYOUT_VERSION})
         tg.write_grid_attrs(session.store, attrs)
-        template = gu.standardize_and_inject_geozarr(
+        template = geozarr.standardize_and_inject_geozarr(
             source.template(listing, args), fallback_crs=args.fallback_source_crs, x_dim=args.x_dim, y_dim=args.y_dim
         )
         tg.create_group(session, REFERENCES_GROUP_PATH, template, origin, time_step, dim, end, virtual=True, fixed=fixed)

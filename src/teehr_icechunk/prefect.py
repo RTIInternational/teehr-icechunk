@@ -13,7 +13,7 @@ from typing import Sequence
 import pandas as pd
 from prefect.deployments import run_deployment
 
-from teehr_icechunk import overviews, ref_ingest
+from teehr_icechunk import overviews
 from teehr_icechunk.models import BuildOverviewsDataInput, FanOutInput
 from teehr_icechunk.segments import InProcessRunner, OnDone, Runner, Segment, SegmentResult, SegmentWork
 
@@ -82,6 +82,8 @@ def run_segment(args: BuildOverviewsDataInput, segment: dict, window: dict | Non
     if stage == "overviews":
         work = overviews.OverviewWork(overviews.open_repo(args), args)
     elif stage == "references":
+        from teehr_icechunk import ref_ingest  # the [ingest] extra
+
         repo = ref_ingest.open_repo(args)
         work = ref_ingest.RefsWork(repo, args, pd.Timestamp(window["start"]), pd.Timestamp(window["end"]))
     else:

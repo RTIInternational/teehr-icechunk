@@ -33,7 +33,8 @@ jobs:
         run: uv run pytest
 
   base-install:
-    # The base install must work without any extra, and never pull in an orchestrator, teehr or Spark.
+    # The base install reads repos and imports catalogs and vocabulary with no extra: no VirtualiZarr, object store
+    # clients, CRS or geometry libraries, orchestrator, teehr or Spark.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -43,14 +44,39 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: uv sync --locked --no-dev
-      - name: Import the core modules
+      - name: Import the base modules
         run: |
           uv run python - <<'EOF'
           import importlib, sys
-          core = ["repo_const", "data_status", "packed_encoding", "concurrency", "time_grid", "grid_spec",
-                  "grid_utils", "sources", "models", "ingest", "overviews"]
-          for name in core:
+          base = ["repo_const", "data_status", "packed_encoding", "concurrency", "time_grid", "grid_spec",
+                  "grid_utils", "sources", "models", "segments", "refs", "overviews", "grib_index"]
+          for name in base:
+              importlib.import_module(f"teehr_icechunk.{name}")
+          heavy = {"virtualizarr", "obstore", "obspec_utils", "pyproj", "rioxarray", "rasterio", "scipy", "geopandas",
+                   "prefect", "teehr", "pyspark"}
+          leaked = sorted({m.split(".")[0] for m in sys.modules} & heavy)
+          assert not leaked, f"the base install imported {leaked}"
+          EOF
+
+  without-prefect:
+    # Ingest and mean areal run without Prefect, e.g. in control-plane jobs.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Install
+        run: uv sync --locked --no-dev --extra ingest --extra hdf --extra tiff --extra grib --extra mean-areal
+      - name: Import the ingest and mean areal modules
+        run: |
+          uv run python - <<'EOF'
+          import importlib, sys
+          modules = ["virtual_datasets", "geozarr", "ingest", "ref_ingest", "parser_refs", "sources.gefs_reforecast",
+                     "weights", "mean_areal_kernel", "mean_areal_plan", "zonal"]
+          for name in modules:
               importlib.import_module(f"teehr_icechunk.{name}")
           leaked = sorted({m.split(".")[0] for m in sys.modules} & {"prefect", "teehr", "pyspark"})
-          assert not leaked, f"the base install imported {leaked}"
+          assert not leaked, f"the ingest and mean-areal extras imported {leaked}"
           EOF

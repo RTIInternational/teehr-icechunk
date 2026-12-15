@@ -15,7 +15,7 @@ def test_sparse_geotiff_tiles_read_as_nodata(tmp_path):
     from rasterio.transform import from_origin
     from virtual_tiff import VirtualTIFF
 
-    from teehr_icechunk import grid_utils as gu
+    from teehr_icechunk import virtual_datasets as vd
 
     src = tmp_path / "src"
     src.mkdir()
@@ -28,8 +28,8 @@ def test_sparse_geotiff_tiles_read_as_nodata(tmp_path):
 
     prefix = f"file://{src}/"
     registry = ObjectStoreRegistry({prefix: LocalStore(str(src))})
-    [ds] = gu.open_virtual_datasets([f"{prefix}f.tif"], registry, VirtualTIFF(ifd=0)).values()
-    ds = gu.align_virtual_fill_values(ds)
+    [ds] = vd.open_virtual_datasets([f"{prefix}f.tif"], registry, VirtualTIFF(ifd=0)).values()
+    ds = vd.align_virtual_fill_values(ds)
 
     config = ic.RepositoryConfig.default()
     config.set_virtual_chunk_container(ic.VirtualChunkContainer(prefix, ic.local_filesystem_store(str(src))))

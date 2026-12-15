@@ -1,6 +1,6 @@
 """References of parsed sources (one file per step: HDF5, NetCDF4, GeoTIFF), as reference tables for the run model.
 
-Each file is parsed for its chunks (``gu.open_virtual_datasets``, the format's extra), and each chunk becomes a row:
+Each file is parsed for its chunks (``vd.open_virtual_datasets``, the format's extra), and each chunk becomes a row:
 its step from the listing, its tile along the other dims (``chunk_<dim>``), and where its bytes are.
 """
 import logging
@@ -9,7 +9,7 @@ import pandas as pd
 import xarray as xr
 import zarr
 
-from teehr_icechunk import grid_utils as gu
+from teehr_icechunk import virtual_datasets as vd
 from teehr_icechunk.ingest import source_reader
 from teehr_icechunk.models import IngestGriddedDataInput
 from teehr_icechunk.refs import CHUNK_PREFIX, REF_COLUMNS
@@ -28,14 +28,14 @@ def _open(source: GriddedSource, urls: list[str], args: IngestGriddedDataInput) 
     result may be empty."""
     registry, parser, preprocess = source_reader(source, source.credentials(), args)
     try:
-        datasets = gu.open_virtual_datasets(
+        datasets = vd.open_virtual_datasets(
             urls, registry, parser, ignore_unreadable_file=args.ignore_unreadable_file, preprocess=preprocess
         )
     except ValueError as e:
-        if str(e).startswith(gu.NO_VIRTUAL_DATASETS):  # every file was skipped
+        if str(e).startswith(vd.NO_VIRTUAL_DATASETS):  # every file was skipped
             return {}
         raise
-    return {url: gu.align_virtual_fill_values(ds) for url, ds in datasets.items()}
+    return {url: vd.align_virtual_fill_values(ds) for url, ds in datasets.items()}
 
 
 def template(source: GriddedSource, files: pd.DataFrame, args: IngestGriddedDataInput) -> xr.Dataset:

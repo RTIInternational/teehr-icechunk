@@ -10,6 +10,8 @@ import xarray as xr
 from obspec_utils.registry import ObjectStoreRegistry
 
 from teehr_icechunk import grid_utils as gu
+from teehr_icechunk import virtual_datasets as vd
+from teehr_icechunk import geozarr
 from teehr_icechunk import time_grid as tg
 from teehr_icechunk.grid_spec import read_grid_spec
 from teehr_icechunk.models import IngestGriddedDataInput, ParserType
@@ -56,7 +58,7 @@ def source_reader(
     if credentials:
         # An unsigned request ignores the credentials
         obstore_kwargs.pop("skip_signature", None)
-    registry = gu.create_objectstore_registry(source.source_bucket, **obstore_kwargs)
+    registry = vd.create_objectstore_registry(source.source_bucket, **obstore_kwargs)
     return registry, _parser(args.parser_type, **source.parser_kwargs), _preprocess(source, args)
 
 
@@ -69,7 +71,7 @@ def virtual_blocks(
     if fixed:
         blocks = create_forecast_blocks(todo, fixed, registry, parser, preprocess, args)
     else:
-        blocks = [gu.create_virtual_xarray_dataset(
+        blocks = [vd.create_virtual_xarray_dataset(
             todo["url"].tolist(),
             registry=registry,
             parser=parser,
@@ -78,21 +80,21 @@ def virtual_blocks(
             preprocess=preprocess,
             **args.xconcat_kwargs
         )]
-    return [_standardize_references(gu.align_virtual_fill_values(block), args) for block in blocks]
+    return [_standardize_references(vd.align_virtual_fill_values(block), args) for block in blocks]
 
 
 def _preprocess(source: GriddedSource, args: IngestGriddedDataInput) -> Callable[[xr.Dataset, str], xr.Dataset]:
     """Per-file preprocessing: GeoTIFF georeferencing for TIFFs, then the source's own."""
     if args.parser_type == ParserType.tiff:
         return lambda ds, url: source.preprocess(
-            gu.assign_geotiff_coords(ds, args.fallback_source_crs), url
+            geozarr.assign_geotiff_coords(ds, args.fallback_source_crs), url
         )
     return source.preprocess
 
 
 def _standardize_references(ds: xr.Dataset, args: IngestGriddedDataInput) -> xr.Dataset:
     """Keep the ingested variables as the source names them, with CF and GeoZarr metadata."""
-    return gu.standardize_and_inject_geozarr(
+    return geozarr.standardize_and_inject_geozarr(
         ds[args.variable_names].sortby(args.append_dim),
         fallback_crs=args.fallback_source_crs,
         x_dim=args.x_dim,
@@ -120,7 +122,7 @@ def create_forecast_blocks(
 
     Blocks are built from the files that opened, so a missing or unreadable file only splits a block.
     """
-    datasets = gu.open_virtual_datasets(
+    datasets = vd.open_virtual_datasets(
         todo["url"].tolist(), registry, parser, ignore_unreadable_file=args.ignore_unreadable_file, preprocess=preprocess
     )
     present = todo.index[todo["url"].isin(list(datasets))]

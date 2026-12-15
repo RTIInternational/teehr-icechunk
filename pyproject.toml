@@ -19,18 +19,19 @@ dependencies = [
     "numpy>=2.2",
     # The client images run pandas 2 (through teehr); pandas 3 is untested
     "pandas>=2.2,<3",
-    "obstore>=0.11,<0.12",
     "pydantic>=2.11",
-    "pyproj>=3.7",
-    # CRS handling while writing GeoZarr attributes; to be replaced by pyproj + affine
-    "rioxarray>=0.23",
-    # Virtual references are still written through VirtualiZarr's ManifestArray; moves to the
-    # format extras once references are written through Icechunk directly
-    "virtualizarr>=2.7.1,<2.8",
-    "obspec-utils>=0.9",
 ]
 
 [project.optional-dependencies]
+# Building and updating repos from source files: VirtualiZarr references, object store listing, and CRS and
+# GeoZarr attributes. Add the format extras for the sources' formats.
+ingest = [
+    "virtualizarr>=2.7.1,<2.8",
+    "obstore>=0.11,<0.12",
+    "obspec-utils>=0.9",
+    "pyproj>=3.7",
+    "rioxarray>=0.23",
+]
 # Building references from HDF5/NetCDF4 (and Zarr) sources.
 hdf = ["h5py>=3.12"]
 # Building references from GeoTIFF sources, and reading virtual TIFF chunks.
@@ -38,10 +39,12 @@ tiff = ["virtual-tiff>=0.5,<0.6"]
 # Building and reading GRIB2-backed datasets.
 grib = ["gribberish>=1.8,<2"]
 # Zonal statistics: coverage weights of polygons on a grid, and mean areal values.
-mean-areal = ["scipy>=1.14", "pyarrow>=21", "geopandas>=1.1,<2", "shapely>=2.1,<3", "exactextract>=0.3,<1"]
+mean-areal = [
+    "scipy>=1.14", "pyarrow>=21", "geopandas>=1.1,<2", "shapely>=2.1,<3", "exactextract>=0.3,<1", "rioxarray>=0.23",
+]
 # Fan-out of segments as Prefect child flow runs (teehr_icechunk.prefect).
 prefect = ["prefect>=3.4,<4"]
-all = ["teehr-icechunk[hdf,tiff,grib,mean-areal]"]
+all = ["teehr-icechunk[ingest,hdf,tiff,grib,mean-areal]"]
 
 [project.urls]
 Repository = "https://github.com/RTIInternational/teehr-icechunk"

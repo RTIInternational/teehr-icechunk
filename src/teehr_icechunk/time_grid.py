@@ -18,7 +18,6 @@ import xarray as xr
 import zarr
 from icechunk.xarray import to_icechunk
 from zarr.core.sync import sync
-from virtualizarr.manifests import ChunkManifest, ManifestArray
 
 from teehr_icechunk.repo_const import (
     APPEND_DIM_ATTR,
@@ -237,6 +236,8 @@ def _grow_fixed_axes(session: ic.Session, group: str, fixed: dict, reference_tim
 
 def _empty_virtual(var: xr.Variable) -> xr.Variable:
     """The same virtual variable with no chunk references, for a template that stores nothing."""
+    from virtualizarr.manifests import ChunkManifest, ManifestArray  # the [ingest] extra
+
     ma = var.data
     empty = ManifestArray(metadata=ma.metadata, chunkmanifest=ChunkManifest(entries={}, shape=ma.manifest.shape_chunk_grid))
     return var.copy(data=empty)
@@ -279,6 +280,8 @@ def create_group(
     one = template.isel({dim: [0], **{name: [0] for name in fixed}}).drop_vars(drop)
     one = one.assign_coords({dim: [time_origin], **{k: v for k, v in coords.items() if k != dim}})
     if virtual:
+        from virtualizarr.manifests import ManifestArray  # the [ingest] extra
+
         for name, var in list(one.variables.items()):
             if isinstance(var.data, ManifestArray):
                 one[name] = _empty_virtual(var)

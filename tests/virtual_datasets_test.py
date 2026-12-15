@@ -13,10 +13,10 @@ import sys
 from obspec_utils.registry import ObjectStoreRegistry
 from obstore.store import LocalStore
 from virtualizarr.parsers import HDFParser
-from teehr_icechunk import grid_utils as gu
+from teehr_icechunk import virtual_datasets as vd
 folder = sys.argv[1]
 registry = ObjectStoreRegistry({f"file://{folder}/": LocalStore(folder)})
-print(list(gu.open_virtual_datasets([f"file://{folder}/f.nc"], registry, HDFParser())))
+print(list(vd.open_virtual_datasets([f"file://{folder}/f.nc"], registry, HDFParser())))
 """
 
 
