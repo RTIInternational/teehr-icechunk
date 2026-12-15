@@ -50,7 +50,7 @@ jobs:
           import importlib, sys
           base = ["repo_const", "data_status", "packed_encoding", "concurrency", "time_grid", "grid_spec",
                   "grid_utils", "sources", "models", "segments", "refs", "overviews", "grib_index",
-                  "vocabulary"]
+                  "vocabulary", "sources.nwm.catalog"]
           for name in base:
               importlib.import_module(f"teehr_icechunk.{name}")
           heavy = {"virtualizarr", "obstore", "obspec_utils", "pyproj", "rioxarray", "rasterio", "scipy", "geopandas",
@@ -75,7 +75,7 @@ jobs:
           uv run python - <<'EOF'
           import importlib, sys
           modules = ["virtual_datasets", "geozarr", "ingest", "ref_ingest", "parser_refs", "sources.gefs_reforecast",
-                     "sources.aorc", "sources.dynamical",
+                     "sources.aorc", "sources.dynamical", "sources.nwm.forcing",
                      "weights", "mean_areal_kernel", "mean_areal_plan", "zonal"]
           for name in modules:
               importlib.import_module(f"teehr_icechunk.{name}")
