@@ -75,6 +75,7 @@ jobs:
           uv run python - <<'EOF'
           import importlib, sys
           modules = ["virtual_datasets", "geozarr", "ingest", "ref_ingest", "parser_refs", "sources.gefs_reforecast",
+                     "sources.aorc", "sources.dynamical",
                      "weights", "mean_areal_kernel", "mean_areal_plan", "zonal"]
           for name in modules:
               importlib.import_module(f"teehr_icechunk.{name}")
