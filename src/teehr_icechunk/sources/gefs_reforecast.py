@@ -30,6 +30,7 @@ from teehr_icechunk.repo_const import (
     CELL_METHODS_ATTR, LEAD_TIME, MEMBER, REFERENCE_TIME, STATUS_COORD, WINDOW_RESET_HOURS_ATTR,
 )
 from teehr_icechunk.sources import IndexSource, listing_frame
+from teehr_icechunk.vocabulary import CELSIUS, MM, TeehrMapping, Variable
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,23 @@ CATALOG: dict[str, GefsVariable] = {
                             "air_temperature"),
     "TMIN_2m": GefsVariable("tmin_2m", "TMIN", "2 m above ground", "min", "K", "Minimum temperature at 2 m",
                             "air_temperature"),
+}
+
+
+def _by_window(name: str, long_name: str) -> dict[int, Variable]:
+    """TEEHR variables for the 3 h and 6 h windows of a windowed variable, e.g. temperature_3hr_max."""
+    return {h: Variable(name=name.format(h=h), long_name=long_name.format(h=h)) for h in (3, 6)}
+
+
+# TEEHR's names for the catalog's windowed variables
+TEEHR_MAPPINGS: dict[str, TeehrMapping] = {
+    # 1 kg m-2 of water is 1 mm deep
+    "APCP_surface": TeehrMapping(MM, source_units="kg m-2", variables_by_interval=_by_window(
+        "precipitation_{h}hr_sum", "{h}-Hour Total Precipitation")),
+    "TMAX_2m": TeehrMapping(CELSIUS, offset=-273.15, source_units="K", variables_by_interval=_by_window(
+        "temperature_{h}hr_max", "{h}-Hour Maximum Temperature")),
+    "TMIN_2m": TeehrMapping(CELSIUS, offset=-273.15, source_units="K", variables_by_interval=_by_window(
+        "temperature_{h}hr_min", "{h}-Hour Minimum Temperature")),
 }
 
 # grid -> (degrees, (n_lat, n_lon))
@@ -126,6 +144,10 @@ class GEFSv12Reforecast(IndexSource):
 
     def ingest_variables(self) -> list[str]:
         return list(self.variables)
+
+    def teehr_mappings(self) -> dict[str, TeehrMapping]:
+        """Values are the published windows, not deaccumulated: named by the hours each covers, 3 h or 6 h."""
+        return {name: TEEHR_MAPPINGS[name] for name in self.variables if name in TEEHR_MAPPINGS}
 
     def lead_times(self) -> list[int]:
         if self.grid == "0p25":

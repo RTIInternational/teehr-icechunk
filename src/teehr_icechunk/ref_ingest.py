@@ -20,7 +20,6 @@ from teehr_icechunk.models import IngestGriddedDataInput
 from teehr_icechunk.refs import write_virtual_refs
 from teehr_icechunk.repo_const import (
     APPEND_DIM_ATTR,
-    CONFIGURATION_NAME_ATTR,
     DATA_GROUP_ATTR,
     FIXED_DIMS_ATTR,
     FORECAST_LAYOUT_VERSION,
@@ -30,7 +29,6 @@ from teehr_icechunk.repo_const import (
     STATUS_MEANINGS,
     TIME_ORIGIN_ATTR,
     TIME_STEP_ATTR,
-    TIMESERIES_TYPE_ATTR,
 )
 from teehr_icechunk.sources import ParsedSource
 from teehr_icechunk.segments import (
@@ -68,7 +66,6 @@ def prepare(repo: ic.Repository, args: IngestGriddedDataInput, end: pd.Timestamp
         origin, time_step = source.time_origin(), source.time_step
         attrs = {
             APPEND_DIM_ATTR: dim, TIME_ORIGIN_ATTR: origin.isoformat(), TIME_STEP_ATTR: pd.Timedelta(time_step).isoformat(),
-            CONFIGURATION_NAME_ATTR: args.repo_name, TIMESERIES_TYPE_ATTR: source.timeseries_type(),
         }
         if fixed:
             attrs.update({FIXED_DIMS_ATTR: list(fixed), LAYOUT_VERSION_ATTR: FORECAST_LAYOUT_VERSION})

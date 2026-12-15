@@ -17,7 +17,6 @@ from teehr_icechunk.grid_spec import read_grid_spec
 from teehr_icechunk.models import IngestGriddedDataInput, ParserType
 from teehr_icechunk.repo_const import (
     APPEND_DIM_ATTR,
-    CONFIGURATION_NAME_ATTR,
     DATA_GROUP_PATH,
     FIXED_DIMS_ATTR,
     FORECAST_LAYOUT_VERSION,
@@ -28,7 +27,6 @@ from teehr_icechunk.repo_const import (
     STATUS_MEANINGS,
     TIME_ORIGIN_ATTR,
     TIME_STEP_ATTR,
-    TIMESERIES_TYPE_ATTR,
     VALUE_TIME,
 )
 from teehr_icechunk.sources import GriddedSource
@@ -160,7 +158,6 @@ def write_references(
     if stored is None:
         attrs = {
             APPEND_DIM_ATTR: dim, TIME_ORIGIN_ATTR: origin.isoformat(), TIME_STEP_ATTR: pd.Timedelta(time_step).isoformat(),
-            CONFIGURATION_NAME_ATTR: args.repo_name, TIMESERIES_TYPE_ATTR: source.timeseries_type(),
         }
         if fixed:
             attrs.update({FIXED_DIMS_ATTR: list(fixed), LAYOUT_VERSION_ATTR: FORECAST_LAYOUT_VERSION})
