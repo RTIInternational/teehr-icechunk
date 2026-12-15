@@ -1,4 +1,6 @@
-"""Mean areal runs: staging weights, the work in parent and child, committing segments, and the weights store."""
+"""Mean areal runs: staging weights, the work in parent and child, one commit per run, and the weights store."""
+import pickle
+
 import numpy as np
 import pandas as pd
 import pyarrow as pa
@@ -89,31 +91,33 @@ def test_child_segments_stage_the_parents_steps(tmp_path):
     assert set(staged.location_id) == {"p-a", "p-b"} and set(staged.configuration_name) == {"c"}
 
 
-def test_finished_segments_are_committed_then_discarded(tmp_path):
-    """Each finished segment is committed with its written steps, then its staged rows removed."""
+def _analysis_run(tmp_path, load, **window):
     da, spec = _analysis_grid()
     mean_areal.stage_weights(da, _weights(["a", "b"], [0, 2], [1, 3]), tmp_path, "y")
-    outputs = ParquetOutputs(str(tmp_path / "out"))
-    work = mean_areal.zonal_work(da, spec, RAINRATE, outputs, tmp_path, y_dim="y", x_dim="x", start=TIMES[3])
-    committed = {}
+    outputs = ParquetOutputs(str(tmp_path / "out"), load=load)
+    return mean_areal.zonal_work(da, spec, RAINRATE, outputs, tmp_path, y_dim="y", x_dim="x", **window), outputs
 
-    def commit(segment, steps):
-        committed[segment] = (steps, pd.read_parquet(outputs.segment_dir(segment)))
 
-    mean_areal.run_mean_areal(work, InProcessRunner(), 24, commit)
-    assert list(committed) == [Segment(TIMES[0], TIMES[23]), Segment(TIMES[24], TIMES[47])]
-    assert committed[Segment(TIMES[0], TIMES[23])][0].equals(TIMES[3:24])
-    rows = pd.concat(df for _, df in committed.values())
+def test_a_run_commits_once(tmp_path):
+    """Every segment's rows are committed together, with the run's written steps, once all have finished."""
+    loads = []
+
+    def load(dirs, steps):
+        loads.append((steps, pd.concat(pd.read_parquet(d) for d in dirs)))
+
+    work, outputs = _analysis_run(tmp_path, load, start=TIMES[3])
+    mean_areal.run_mean_areal(work, InProcessRunner(), 24)
+    [(steps, rows)] = loads
+    assert steps.equals(TIMES[3:])
     assert len(rows) == 45 * 2 and set(rows.location_key) == {"a", "b"}
-    assert not any((tmp_path / "out").glob("segment-*"))
+    # Committed files stay: they are the output, or the caller removes them with its staging directory
+    assert len(list((tmp_path / "out").glob("segment-*"))) == 2
 
 
-def test_a_failed_segment_is_discarded_and_raises(tmp_path, monkeypatch):
-    """A segment that fails isn't committed, its rows are removed, and the run raises after the others finish."""
-    da, spec = _analysis_grid()
-    mean_areal.stage_weights(da, _weights(["a"], [0], [0]), tmp_path, "y")
-    outputs = ParquetOutputs(str(tmp_path / "out"))
-    work = mean_areal.zonal_work(da, spec, RAINRATE, outputs, tmp_path, y_dim="y", x_dim="x")
+def test_a_failed_segment_fails_the_run_and_commits_nothing(tmp_path, monkeypatch):
+    """A segment that fails leaves the target as it was: nothing is committed and every staged row is removed."""
+    loads = []
+    work, outputs = _analysis_run(tmp_path, lambda dirs, steps: loads.append(dirs))
     call = type(work).__call__
 
     def flaky(self, segment):
@@ -122,11 +126,29 @@ def test_a_failed_segment_is_discarded_and_raises(tmp_path, monkeypatch):
             raise OSError("lost the store")
 
     monkeypatch.setattr(type(work), "__call__", flaky)
-    committed = []
     with pytest.raises(RuntimeError, match="1 of 2 segment"):
-        mean_areal.run_mean_areal(work, InProcessRunner(), 24, lambda segment, steps: committed.append(segment))
-    assert committed == [Segment(TIMES[24], TIMES[47])]
+        mean_areal.run_mean_areal(work, InProcessRunner(), 24)
+    assert loads == []
     assert not any((tmp_path / "out").glob("segment-*"))
+
+
+def test_a_failed_commit_discards_everything(tmp_path):
+    def load(dirs, steps):
+        raise OSError("the table was busy")
+
+    work, _ = _analysis_run(tmp_path, load)
+    with pytest.raises(OSError, match="busy"):
+        mean_areal.run_mean_areal(work, InProcessRunner(), 24)
+    assert not any((tmp_path / "out").glob("segment-*"))
+
+
+def test_worker_copies_leave_out_the_parents_state(tmp_path):
+    """Copies sent to worker processes carry the location, not the parent's load or adopted segments."""
+    outputs = ParquetOutputs(str(tmp_path), renames={"location_key": "location_id"}, load=lambda dirs, steps: None)
+    outputs.adopt(Segment(TIMES[0], TIMES[23]), TIMES[:24])
+    copy = pickle.loads(pickle.dumps(outputs))
+    assert (copy.root, copy.renames, copy.load, copy.adopted) == (str(tmp_path), {"location_key": "location_id"},
+                                                                  None, {})
 
 
 def test_one_key_in_two_layers_is_two_polygons(tmp_path):

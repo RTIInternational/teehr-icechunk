@@ -5,16 +5,15 @@ The caller opens the grid, reads the polygons' weights from its weights store an
 
 1. ``stage_weights`` stages the weights for the segments;
 2. ``zonal_work`` finds the written steps in the run's window;
-3. ``run_mean_areal`` plans segments, runs them on the caller's ``Runner`` (in process, Prefect child runs, or
-   control-plane jobs), writing rows through the caller's ``SegmentOutputs``, and calls the caller's ``commit`` for
-   each segment that finishes, before the outputs discard what wasn't committed.
+3. ``run_mean_areal`` plans segments and runs them on the caller's ``Runner`` (in process, Prefect child runs, or
+   control-plane jobs), writing rows through the caller's ``SegmentOutputs``; it commits them once, when every
+   segment succeeded (as the control plane's ``ShardOutputs``).
 
 A child run reopens the grid, builds the same work with ``zonal_work(..., segment=segment)`` and calls it on the
 segment. Nothing here knows the caller's tables, layers or repos.
 """
 import logging
 from pathlib import Path
-from typing import Callable
 
 import pandas as pd
 import pyarrow as pa
@@ -29,10 +28,6 @@ from teehr_icechunk.vocabulary import TeehrMapping, lead_variable_names
 from teehr_icechunk.weights import GridWeights, build_weights_matrix
 
 logger = logging.getLogger(__name__)
-
-# Called in the parent with a finished segment and its written steps, to make its rows part of the caller's target
-Commit = Callable[[Segment, pd.Index], None]
-
 
 def stage_weights(grid_da: xr.DataArray, weights: pa.Table | pd.DataFrame, staging_dir: str | Path,
                   y_dim: str) -> GridWeights:
@@ -110,17 +105,19 @@ def zonal_work(
     )
 
 
-def run_mean_areal(work: zonal.ZonalWork, runner: Runner, segment_steps: int, commit: Commit) -> None:
-    """Run the work's segments (about ``segment_steps`` append-axis slots each) on ``runner``, committing each one
-    that finishes; raises after the others finish if any failed."""
+def run_mean_areal(work: zonal.ZonalWork, runner: Runner, segment_steps: int) -> None:
+    """Run the work's segments (about ``segment_steps`` append-axis slots each) on ``runner`` and commit their rows
+    in one commit, or none: the outputs adopt each segment as it finishes and commit once every segment succeeded.
+    Whatever wasn't committed is discarded, so a failed run leaves the target as it was and raises."""
     segments = zonal.plan_zonal_segments(work.da, work.written, work.dim, segment_steps)
     logger.info(f"Computing {len(work.written)} step(s) in {len(segments)} segment(s).")
 
-    def done(result: SegmentResult):
-        try:
-            if result.error is None:
-                commit(result.segment, result.segment.select(work.written, work.dim))
-        finally:
-            work.outputs.discard(result.segment)
+    def adopt(result: SegmentResult):
+        if result.error is None:
+            work.outputs.adopt(result.segment, result.segment.select(work.written, work.dim))
 
-    raise_failed(runner.run(work, segments, on_done=done))
+    try:
+        raise_failed(runner.run(work, segments, on_done=adopt))
+        work.outputs.commit()
+    finally:
+        work.outputs.discard()
