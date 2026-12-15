@@ -1,6 +1,6 @@
 """The gridded source interface: a source's files, its time grid, and its Icechunk repository."""
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import ClassVar
 
 import numpy as np
@@ -15,6 +15,9 @@ from teehr_icechunk.vocabulary import TeehrMapping
 
 # Columns of a source listing, indexed by each file's timestamp (or forecast step)
 LISTING_COLUMNS = ["url", STATUS_COORD, "last_modified"]
+# obstore retries for public buckets: back off from 1 s, not obstore's 100 ms. Many segments reading at once get
+# throttled (503 SlowDown), and the retries then spread over tens of seconds within the 3 minute retry timeout
+RETRY_CONFIG = {"backoff": {"init_backoff": timedelta(seconds=1)}}
 
 
 class GriddedSource(BaseModel, ABC):

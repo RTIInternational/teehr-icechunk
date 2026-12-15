@@ -14,7 +14,7 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import ClassVar, Literal
 
 import numpy as np
@@ -29,7 +29,7 @@ from teehr_icechunk.grib_index import StaleIndexError, check_last_message, messa
 from teehr_icechunk.repo_const import (
     CELL_METHODS_ATTR, LEAD_TIME, MEMBER, REFERENCE_TIME, STATUS_COORD, WINDOW_RESET_HOURS_ATTR,
 )
-from teehr_icechunk.sources import IndexSource, listing_frame
+from teehr_icechunk.sources import RETRY_CONFIG, IndexSource, listing_frame
 from teehr_icechunk.vocabulary import CELSIUS, MM, TeehrMapping, Variable
 
 logger = logging.getLogger(__name__)
@@ -38,9 +38,6 @@ BUCKET = "noaa-gefs-retrospective"
 PREFIX = "GEFSv12/reforecast"
 # Requests in flight while listing and reading indexes; they are small and latency-bound
 IO_THREADS = 64
-# Back off from 1 s, not obstore's 100 ms: many segments reading at once get throttled (503 SlowDown), and
-# the retries then spread over tens of seconds within the 3 minute retry timeout
-RETRY_CONFIG = {"backoff": {"init_backoff": timedelta(seconds=1)}}
 # Messages reset their windows at multiples of this many hours
 WINDOW_RESET_HOURS = 6
 # The CF cell_methods (along time) of each GRIB step type; arrays carry these, the index labels the step type
