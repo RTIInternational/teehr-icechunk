@@ -40,8 +40,8 @@ Readers use the group named by the `data_group` root attribute, and the overview
 | `layout_version` | On-disk layout: `1` analysis, `2` forecast axes | `1` |
 | `data_group` | `/references` or `/data` | `/data` |
 | `grid_name` | Grid the data is on; repos with the same name are pixel-aligned and share mean areal weights | - |
-| `configuration_name` | teehr configuration the repo holds | - |
-| `timeseries_type` | In teehr's terms, `primary` (analysis) or `secondary` (forecast) data | - |
+| `configuration_name` | Legacy: teehr configuration the repo holds. No longer written; repos created before keep it | - |
+| `timeseries_type` | Legacy: in teehr's terms, `primary` (analysis) or `secondary` (forecast) data. No longer written; repos created before keep it | - |
 
 Readers refuse a `layout_version` other than 1 or 2 rather than guess at the layout.
 

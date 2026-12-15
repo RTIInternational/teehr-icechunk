@@ -17,9 +17,6 @@ GRID_ATTRS = (APPEND_DIM_ATTR, TIME_ORIGIN_ATTR, TIME_STEP_ATTR)
 GRID_NAME_ATTR = "grid_name"
 # The group readers use: DATA_GROUP_PATH or REFERENCES_GROUP_PATH
 DATA_GROUP_ATTR = "data_group"
-# The teehr configuration the repo holds, and its timeseries table ("primary" or "secondary")
-CONFIGURATION_NAME_ATTR = "configuration_name"
-TIMESERIES_TYPE_ATTR = "timeseries_type"
 # Dims after the append dim, in order, e.g. ["member", "lead_time"]; missing means none (analysis)
 FIXED_DIMS_ATTR = "fixed_dims"
 # On-disk layout: 1 is the analysis time grid, 2 adds fixed axes (forecasts); missing means 1.

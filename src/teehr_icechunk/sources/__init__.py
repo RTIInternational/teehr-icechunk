@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from teehr_icechunk.packed_encoding import PackedEncoding
 from teehr_icechunk.repo_const import LEAD_TIME, MEMBER, REFERENCE_TIME, STATUS_COORD
+from teehr_icechunk.vocabulary import TeehrMapping
 
 # Columns of a source listing, indexed by each file's timestamp (or forecast step)
 LISTING_COLUMNS = ["url", STATUS_COORD, "last_modified"]
@@ -85,9 +86,12 @@ class GriddedSource(BaseModel, ABC):
         """The repo's append axis: cycles for forecast sources, valid times otherwise."""
         return REFERENCE_TIME if self.lead_times() is not None else "time"
 
-    def timeseries_type(self) -> str:
-        """teehr's timeseries table for the source's values."""
-        return "secondary" if self.lead_times() is not None else "primary"
+    def teehr_mappings(self) -> dict[str, TeehrMapping]:
+        """TEEHR variable, unit and conversion of each ingested variable, keyed by its own name; none by default.
+
+        Ingest stamps them on the repo as ``teehr:*`` attributes (``vocabulary.record_teehr_attrs``).
+        """
+        return {}
 
     def credentials(self) -> dict:
         """Source access keys, for obstore and the virtual chunk container; empty means anonymous.
