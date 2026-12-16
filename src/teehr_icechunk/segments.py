@@ -77,18 +77,28 @@ class Runner(Protocol):
     def run(self, work: SegmentWork, segments: Sequence[Segment], on_done: OnDone = None) -> list[SegmentResult]: ...
 
 
+@dataclass(frozen=True)
 class InProcessRunner:
-    """Runs segments one after another in this process; a failed segment doesn't stop the others."""
+    """Runs segments one after another in this process, each up to ``retries`` more times when it fails; a failed
+    segment doesn't stop the others."""
+
+    retries: int = 0
 
     def run(self, work: SegmentWork, segments: Sequence[Segment], on_done: OnDone = None) -> list[SegmentResult]:
         results = []
         for i, segment in enumerate(segments, start=1):
-            try:
-                work(segment)
-                result = SegmentResult(segment)
-            except Exception as e:  # recorded; the caller decides whether the run failed
-                logger.exception(f"Segment {i} of {len(segments)} ({segment.start} to {segment.end}) failed.")
-                result = SegmentResult(segment, f"{type(e).__name__}: {e}")
+            for attempt in range(self.retries + 1):
+                try:
+                    work(segment)
+                    result = SegmentResult(segment)
+                    break
+                except Exception as e:  # recorded; the caller decides whether the run failed
+                    name = f"Segment {i} of {len(segments)} ({segment.start} to {segment.end})"
+                    if attempt < self.retries:
+                        logger.warning(f"{name} failed ({type(e).__name__}: {e}); retrying.")
+                        continue
+                    logger.exception(f"{name} failed.")
+                    result = SegmentResult(segment, f"{type(e).__name__}: {e}")
             if on_done:
                 on_done(result)
             results.append(result)

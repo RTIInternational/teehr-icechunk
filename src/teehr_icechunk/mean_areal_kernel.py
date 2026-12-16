@@ -10,25 +10,12 @@ from typing import Dict, Iterator, Optional, Tuple
 import numpy as np
 import pyarrow as pa
 import xarray as xr
-from scipy import sparse
-from teehr_icechunk.weights import LOCATION_ID, weighted_means_from_sums, weighted_sums_from_matrix
+from teehr_icechunk.weights import (
+    LAYER, LOCATION_KEY, GridWeights, weighted_means_from_sums, weighted_sums_from_matrix,
+)
 
 # Value column of the output
 VALUE = "value"
-
-
-@dataclass(frozen=True)
-class GridWeights:
-    """Zone-by-pixel weights, as returned by ``weights.build_weights_matrix``.
-
-    ``rows``/``cols`` give each matrix column's pixel in the full grid, and ``location_ids`` each matrix row's zone.
-    A CSC ``matrix`` saves ``mean_areal_block`` converting it for every block.
-    """
-
-    matrix: sparse.spmatrix
-    rows: np.ndarray
-    cols: np.ndarray
-    location_ids: np.ndarray
 
 
 def chunk_reads(
@@ -77,7 +64,6 @@ def mean_areal_block(
     scale: float = 1.0,
     offset: float = 0.0,
     constants: Optional[Dict[str, object]] = None,
-    schema: Optional[pa.Schema] = None,
 ) -> pa.Table:
     """Mean areal values of one block of grid steps, as long rows; NaN means are dropped.
 
@@ -93,8 +79,8 @@ def mean_areal_block(
     - ``scale``, ``offset``: applied to the means (``value * scale + offset``), e.g. a unit conversion. Exact,
       since a coverage-weighted mean is linear.
     - ``constants``: columns with one value for every row, e.g. ``variable_name``.
-    - ``schema``: output schema, e.g. the target table's: columns are ordered and cast to it, and missing
-      nullable columns are filled with nulls.
+
+    Each row is a zone's ``location_key`` (and ``layer``, when the weights have them), its step columns and ``value``.
     """
     step_dims = [d for d in da.dims if d not in (y_dim, x_dim)]
     da = da.transpose(*step_dims, y_dim, x_dim)
@@ -128,12 +114,14 @@ def mean_areal_block(
     values = weighted_means_from_sums(sums, missing_weight, total_weight, min_coverage).ravel() * scale + offset
     keep = ~np.isnan(values)
     columns = {name: np.repeat(np.asarray(column), n_zones)[keep] for name, column in step_columns.items()}
-    columns[LOCATION_ID] = np.tile(weights.location_ids, n_steps)[keep]
+    columns[LOCATION_KEY] = np.tile(weights.location_keys, n_steps)[keep]
+    if weights.layers is not None:
+        columns[LAYER] = np.tile(weights.layers, n_steps)[keep]
     columns[VALUE] = values[keep]
     table = pa.table(columns)
     for name, value in (constants or {}).items():
         table = table.append_column(name, pa.repeat(value, table.num_rows))
-    return table if schema is None else _conform(table, schema)
+    return table
 
 
 @dataclass(frozen=True)
@@ -142,16 +130,3 @@ class BlockTask:
 
     selection: Dict[str, object]
     step_columns: Dict[str, np.ndarray]
-
-
-def _conform(table: pa.Table, schema: pa.Schema) -> pa.Table:
-    """Order and cast ``table``'s columns to ``schema``."""
-    arrays = []
-    for field in schema:
-        if field.name in table.column_names:
-            arrays.append(table[field.name].cast(field.type))
-        elif field.nullable:
-            arrays.append(pa.nulls(table.num_rows, field.type))
-        else:
-            raise ValueError(f"No values for non-nullable column '{field.name}'.")
-    return pa.Table.from_arrays(arrays, schema=schema)

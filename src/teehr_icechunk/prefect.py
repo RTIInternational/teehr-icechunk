@@ -36,12 +36,14 @@ class PrefectRunner:
 
     deployment: str
     max_parallel: int = 8
+    # Retries of a segment run in this process (a run of one segment); child runs retry by their flow's setting
+    retries: int = 0
     job_variables: dict = field(default_factory=dict)
     timeout_seconds: float | None = None
 
     def run(self, work: SegmentWork, segments: Sequence[Segment], on_done: OnDone = None) -> list[SegmentResult]:
         if len(segments) == 1:
-            return InProcessRunner().run(work, segments, on_done)
+            return InProcessRunner(self.retries).run(work, segments, on_done)
 
         def run_one(segment: Segment) -> SegmentResult:
             try:
@@ -69,11 +71,14 @@ class PrefectRunner:
         return results
 
 
-def runner(args: FanOutInput, deployment: str) -> Runner:
-    """Segments as runs of ``deployment``, ``args.max_child_runs`` at a time, or in this process when that is 0."""
+def runner(args: FanOutInput, deployment: str, retries: int = 0) -> Runner:
+    """Segments as runs of ``deployment``, ``args.max_child_runs`` at a time, or in this process when that is 0.
+
+    ``retries`` applies to segments run in this process, e.g. 1 to match a child flow's retry.
+    """
     if args.max_child_runs:
-        return PrefectRunner(deployment, args.max_child_runs, args.child_job_variables)
-    return InProcessRunner()
+        return PrefectRunner(deployment, args.max_child_runs, args.child_job_variables, retries=retries)
+    return InProcessRunner(retries)
 
 
 def run_segment(args: BuildOverviewsDataInput, segment: dict, window: dict | None = None, stage: str = "references") -> None:

@@ -11,7 +11,6 @@ from typing import Optional
 import icechunk as ic
 import zarr
 
-from teehr_icechunk.grid_spec import window_hours
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +35,7 @@ class TeehrMapping:
 
     ``source_units`` is the units the mapping is for; a variable stored in others is refused rather than misnamed.
     ``variables_by_interval`` names a forecast variable by the hours each value covers, which can change with lead
-    time (e.g. GEFS: 3-hourly to 240 h, then 6-hourly; or 3 h and 6 h windows, see ``lead_variable_names``).
+    time (e.g. GEFS: 3-hourly to 240 h, then 6-hourly; or 3 h and 6 h windows, see ``variable_for``).
     """
 
     unit: Unit
@@ -49,6 +48,15 @@ class TeehrMapping:
     @property
     def variables(self) -> list[Variable]:
         return [self.variable] if self.variable is not None else list(self.variables_by_interval.values())
+
+    def variable_for(self, hours: Optional[int] = None) -> Variable:
+        """The TEEHR variable of a value covering ``hours`` (its window's length, e.g. ``period_end - period_start``
+        of a mean areal row); the fixed ``variable`` when there is one."""
+        if self.variable is not None:
+            return self.variable
+        if hours not in self.variables_by_interval:
+            raise ValueError(f"No teehr variable for {hours}-hour values; known: {sorted(self.variables_by_interval)}.")
+        return self.variables_by_interval[hours]
 
     def check_units(self, name: str, units: Optional[str]) -> None:
         """Fail if ``name`` is stored in other units than the mapping is for."""
@@ -115,19 +123,38 @@ def mapping_from_attrs(attrs: dict) -> Optional[TeehrMapping]:
     )
 
 
-def lead_variable_names(leads, mapping: TeehrMapping, attrs: dict) -> dict:
-    """Each lead's TEEHR variable name, by the hours its value covers (``window_hours`` of the variable's ``attrs``).
+def resolve_teehr_mapping(
+    name: str,
+    attrs: dict,
+    mapping: Optional[TeehrMapping] = None,
+    *,
+    variable_name: Optional[str] = None,
+    unit_name: Optional[str] = None,
+    value_scale: float = 1.0,
+    value_offset: float = 0.0,
+) -> TeehrMapping:
+    """The TEEHR variable to write the stored variable ``name`` as: from ``variable_name`` and ``unit_name`` when
+    given, else ``mapping``, else its ``teehr:*`` ``attrs``.
 
-    A windowed variable (e.g. GEFS reforecast APCP) covers the hours since its window started; others the hours
-    since the lead before it. A lead covering none (lead 0) has no name and is skipped. Hours with no name raise.
+    ``variable_name`` with ``unit_name`` (and ``value_scale``/``value_offset``) override the mapping. They're judged
+    by value, not by which were passed, since forms (e.g. Prefect's) send every field, defaults included.
     """
-    names = {}
-    for lead, hours in window_hours(leads, attrs).items():
-        if hours not in mapping.variables_by_interval:
-            known = sorted(mapping.variables_by_interval)
-            raise ValueError(f"No teehr variable for {hours}-hour values (lead {lead}); known: {known}.")
-        names[lead] = mapping.variables_by_interval[hours].name
-    return names
+    if variable_name is not None:
+        if unit_name is None:
+            raise ValueError("Set unit_name (and value_scale) with variable_name.")
+        return TeehrMapping(
+            unit=Unit(name=unit_name, long_name=unit_name),
+            variable=Variable(name=variable_name, long_name=attrs.get("long_name", variable_name)),
+            scale=value_scale,
+            offset=value_offset,
+        )
+    if unit_name is not None or value_scale != 1.0 or value_offset != 0.0:
+        raise ValueError("Set variable_name with unit_name, value_scale or value_offset.")
+    mapping = mapping or mapping_from_attrs(attrs)
+    if mapping is None:
+        raise ValueError(f"'{name}' has no teehr mapping; set variable_name, unit_name and value_scale.")
+    mapping.check_units(name, attrs.get("units"))
+    return mapping
 
 
 def write_teehr_attrs(store: ic.IcechunkStore, mappings: dict[str, TeehrMapping]) -> bool:

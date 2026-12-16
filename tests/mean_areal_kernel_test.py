@@ -2,13 +2,12 @@
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
 import pytest
 import xarray as xr
 
 pytest.importorskip("scipy")
 from teehr_icechunk.weights import build_weights_matrix, weighted_average_from_matrix  # noqa: E402
-from teehr_icechunk.mean_areal_kernel import GridWeights, chunk_reads, mean_areal_block  # noqa: E402
+from teehr_icechunk.mean_areal_kernel import chunk_reads, mean_areal_block  # noqa: E402
 
 def _weights(n_rows: int, n_cols: int) -> pd.DataFrame:
     """Three zones over overlapping, partly covered pixels."""
@@ -17,7 +16,7 @@ def _weights(n_rows: int, n_cols: int) -> pd.DataFrame:
     for zone, (r0, r1, c0, c1) in {"z-a": (0, 4, 0, 3), "z-b": (2, 7, 2, 6), "z-c": (5, n_rows, 1, n_cols)}.items():
         rows, cols = np.meshgrid(np.arange(r0, r1), np.arange(c0, c1), indexing="ij")
         frames.append(pd.DataFrame({
-            "location_id": zone,
+            "location_key": zone,
             "row": rows.ravel(),
             "col": cols.ravel(),
             "weight": rng.uniform(0.2, 1.0, rows.size).astype("float32"),
@@ -42,10 +41,10 @@ def lazy_grid(tmp_path):
 
 
 def _expected(data, weights_df, min_coverage):
-    matrix, rows, cols, location_ids = build_weights_matrix(weights_df)
+    weights = build_weights_matrix(weights_df)
     flat = data.reshape(-1, data.shape[-2], data.shape[-1])
-    means = weighted_average_from_matrix(matrix, flat[:, rows, cols], min_coverage)
-    return GridWeights(matrix, rows, cols, location_ids), means
+    means = weighted_average_from_matrix(weights.matrix, flat[:, weights.rows, weights.cols], min_coverage)
+    return weights, means
 
 
 @pytest.mark.parametrize("chunk_shape, max_slice_steps", [
@@ -70,13 +69,13 @@ def test_block_matches_full_read(lazy_grid, chunk_shape, max_slice_steps):
         max_slice_steps=max_slice_steps,
         min_coverage=0.5,
     )
-    got = table.to_pandas().set_index(["member", "value_time", "location_id"])["value"]
+    got = table.to_pandas().set_index(["member", "value_time", "location_key"])["value"]
     expected = pd.Series(
         means.ravel(),
         index=pd.MultiIndex.from_arrays([
             np.repeat(steps.get_level_values("member").astype(str), 3),
             np.repeat(steps.get_level_values("time"), 3),
-            np.tile(weights.location_ids, len(steps)),
+            np.tile(weights.location_keys, len(steps)),
         ], names=got.index.names),
     ).dropna()
     assert not got.index.duplicated().any()
@@ -97,27 +96,18 @@ def test_chunk_reads_cover_only_chunks_with_weighted_pixels():
     assert sorted(pixels_1) == [3, 4]
 
 
-def test_block_scale_constants_and_schema(lazy_grid):
-    """Means are converted, constants added, and columns cast to the schema."""
+def test_block_scale_and_constants(lazy_grid):
+    """Means are converted and constants added."""
     data, da = lazy_grid
     block = da.isel(member=0, time=slice(0, 3))
     weights, means = _expected(data[0, :3], _weights(9, 7), 1.0)
-    schema = pa.schema([
-        pa.field("reference_time", pa.timestamp("us"), nullable=True),
-        pa.field("value_time", pa.timestamp("us"), nullable=False),
-        pa.field("value", pa.float32(), nullable=False),
-        pa.field("variable_name", pa.string(), nullable=False),
-        pa.field("location_id", pa.string(), nullable=False),
-    ])
     table = mean_areal_block(
         block, weights, "y", "x",
         step_columns={"value_time": block.time.values},
         scale=3600.0, offset=1.0,
         constants={"variable_name": "rainrate"},
-        schema=schema,
     )
-    assert table.schema == schema
-    assert table["reference_time"].null_count == table.num_rows
+    assert table.column_names == ["value_time", "location_key", "value", "variable_name"]
     assert set(table["variable_name"].to_pylist()) == {"rainrate"}
     np.testing.assert_allclose(
         np.sort(table["value"].to_numpy()), np.sort(means[~np.isnan(means)] * 3600.0 + 1.0), rtol=1e-6,
