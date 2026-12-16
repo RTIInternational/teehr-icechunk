@@ -11,20 +11,13 @@ import xarray as xr
 from teehr_icechunk import repo_const as rc
 from teehr_icechunk import zonal
 from teehr_icechunk.mean_areal_kernel import mean_areal_block
-from teehr_icechunk.outputs import ParquetOutputs, conform
+from teehr_icechunk.outputs import ParquetOutputs
 from teehr_icechunk.segments import Segment
 from teehr_icechunk.weights import build_weights_matrix
 
 TIMES = pd.date_range("2020-01-01", periods=48, freq="h")
 CYCLES = pd.date_range("2026-10-01", periods=4, freq="6h")
 MEMBERS, LEADS = [0, 1, 2], [3, 6, 9, 12]
-SCHEMA = pa.schema([
-    ("reference_time", pa.timestamp("us", tz="UTC")), ("value_time", pa.timestamp("us", tz="UTC")),
-    ("value", pa.float32()), ("location_id", pa.string()), ("member", pa.string()),
-    ("configuration_name", pa.string()), ("variable_name", pa.string()),
-])
-
-
 def _weights(shape, seed=0):
     """Three zones over random pixels, one sharing pixels with another (nested basins)."""
     rng = np.random.default_rng(seed)
@@ -59,22 +52,14 @@ def _forecast():
 
 
 def _stage(tmp_path, weights):
-    """Weights for the segments, and legacy-shaped Parquet outputs."""
+    """Weights for the segments, and Parquet outputs."""
     zonal.save_weights(tmp_path / zonal.WEIGHTS_FILE, weights)
-    outputs = ParquetOutputs(str(tmp_path / "out"), renames={"location_key": "location_id"})
-    outputs.save_schema(SCHEMA)
-    return outputs
+    return ParquetOutputs(str(tmp_path / "out"))
 
 
 def _read_segments(outputs, segments):
     tables = [pq.read_table(p) for s in segments for p in sorted(outputs.segment_dir(s).glob("*.parquet"))]
     return pa.concat_tables(tables).to_pandas()
-
-
-def _legacy(table):
-    """A kernel table shaped as the legacy outputs write it."""
-    return conform(table.rename_columns(["location_id" if n == "location_key" else n for n in table.column_names]),
-                   SCHEMA)
 
 
 def _sorted(df, keys):
@@ -119,25 +104,25 @@ def test_analysis_segments_equal_the_kernel(tmp_path):
         work(segment)
 
     got = _read_segments(outputs, segments)
-    expected = _legacy(mean_areal_block(
+    expected = mean_areal_block(
         da, weights, "y", "x", zonal.step_columns(TIMES, "time"), min_coverage=0.5,
         constants={"configuration_name": "c", "variable_name": "v"},
-    )).to_pandas()
-    keys = ["value_time", "location_id"]
+    ).to_pandas()
+    keys = ["value_time", "location_key"]
     pd.testing.assert_frame_equal(_sorted(got, keys), _sorted(expected, keys))
     assert len(list(outputs.segment_dir(segments[0]).glob("*.parquet"))) > 1
 
 
 def test_forecast_segments_equal_the_kernel(tmp_path):
-    """A forecast's members and leads, named by the window each lead covers, as one kernel call gives them."""
+    """A forecast's members and leads, with the window each lead covers, as one kernel call gives them."""
     da, weights = _forecast(), _weights((10, 10), seed=3)
     outputs = _stage(tmp_path, weights)
     fixed = {rc.MEMBER: np.array(MEMBERS), rc.LEAD_TIME: np.array(LEADS)}
     written = pd.MultiIndex.from_product([CYCLES, MEMBERS, LEADS], names=[rc.REFERENCE_TIME, rc.MEMBER, rc.LEAD_TIME])
-    lead_names = {3: "t_3hr_max", 6: "t_6hr_max", 9: "t_3hr_max", 12: "t_6hr_max"}
+    lead_windows = {3: 3, 6: 6, 9: 3, 12: 6}
     work = zonal.ZonalWork(
         da, written, rc.REFERENCE_TIME, fixed, "y", "x", str(tmp_path), task_memory_gb=1e-5, outputs=outputs,
-        lead_names=lead_names, kernel_kwargs={"offset": -273.15, "constants": {"configuration_name": "c"}},
+        lead_windows=lead_windows, kernel_kwargs={"offset": -273.15, "constants": {"configuration_name": "c"}},
     )
     segments = zonal.plan_zonal_segments(da, written, rc.REFERENCE_TIME, segment_steps=2)
     assert len(segments) == 2
@@ -145,13 +130,15 @@ def test_forecast_segments_equal_the_kernel(tmp_path):
         work(segment)
 
     got = _read_segments(outputs, segments)
-    expected = _legacy(mean_areal_block(
-        da, weights, "y", "x", zonal.step_columns(written, rc.REFERENCE_TIME, lead_names), offset=-273.15,
+    expected = mean_areal_block(
+        da, weights, "y", "x", zonal.step_columns(written, rc.REFERENCE_TIME, lead_windows), offset=-273.15,
         constants={"configuration_name": "c"},
-    )).to_pandas()
-    keys = ["reference_time", "member", "value_time", "location_id"]
+    ).to_pandas()
+    keys = ["reference_time", "member", "value_time", "location_key"]
     pd.testing.assert_frame_equal(_sorted(got, keys), _sorted(expected, keys))
-    assert set(got["variable_name"]) == {"t_3hr_max", "t_6hr_max"}
+    hours = (got.period_end - got.period_start) / pd.Timedelta("1h")
+    lead = (got.value_time - got.reference_time) / pd.Timedelta("1h")
+    assert (got.period_end == got.value_time).all() and (hours == lead.map(lead_windows)).all()
 
 
 def test_a_rerun_segment_replaces_its_parts(tmp_path):

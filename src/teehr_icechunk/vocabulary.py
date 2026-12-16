@@ -11,7 +11,6 @@ from typing import Optional
 import icechunk as ic
 import zarr
 
-from teehr_icechunk.grid_spec import window_hours
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +35,7 @@ class TeehrMapping:
 
     ``source_units`` is the units the mapping is for; a variable stored in others is refused rather than misnamed.
     ``variables_by_interval`` names a forecast variable by the hours each value covers, which can change with lead
-    time (e.g. GEFS: 3-hourly to 240 h, then 6-hourly; or 3 h and 6 h windows, see ``lead_variable_names``).
+    time (e.g. GEFS: 3-hourly to 240 h, then 6-hourly; or 3 h and 6 h windows, see ``variable_for``).
     """
 
     unit: Unit
@@ -49,6 +48,15 @@ class TeehrMapping:
     @property
     def variables(self) -> list[Variable]:
         return [self.variable] if self.variable is not None else list(self.variables_by_interval.values())
+
+    def variable_for(self, hours: Optional[int] = None) -> Variable:
+        """The TEEHR variable of a value covering ``hours`` (its window's length, e.g. ``period_end - period_start``
+        of a mean areal row); the fixed ``variable`` when there is one."""
+        if self.variable is not None:
+            return self.variable
+        if hours not in self.variables_by_interval:
+            raise ValueError(f"No teehr variable for {hours}-hour values; known: {sorted(self.variables_by_interval)}.")
+        return self.variables_by_interval[hours]
 
     def check_units(self, name: str, units: Optional[str]) -> None:
         """Fail if ``name`` is stored in other units than the mapping is for."""
@@ -147,21 +155,6 @@ def resolve_teehr_mapping(
         raise ValueError(f"'{name}' has no teehr mapping; set variable_name, unit_name and value_scale.")
     mapping.check_units(name, attrs.get("units"))
     return mapping
-
-
-def lead_variable_names(leads, mapping: TeehrMapping, attrs: dict) -> dict:
-    """Each lead's TEEHR variable name, by the hours its value covers (``window_hours`` of the variable's ``attrs``).
-
-    A windowed variable (e.g. GEFS reforecast APCP) covers the hours since its window started; others the hours
-    since the lead before it. A lead covering none (lead 0) has no name and is skipped. Hours with no name raise.
-    """
-    names = {}
-    for lead, hours in window_hours(leads, attrs).items():
-        if hours not in mapping.variables_by_interval:
-            known = sorted(mapping.variables_by_interval)
-            raise ValueError(f"No teehr variable for {hours}-hour values (lead {lead}); known: {known}.")
-        names[lead] = mapping.variables_by_interval[hours].name
-    return names
 
 
 def write_teehr_attrs(store: ic.IcechunkStore, mappings: dict[str, TeehrMapping]) -> bool:

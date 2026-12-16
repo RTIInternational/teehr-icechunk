@@ -4,6 +4,7 @@ coverage-weighted means.
 A polygon is its ``layer`` and ``location_key``: a key alone may name polygons of several layers. The matrix and
 means are copied from teehr's ``teehr.fetching.nwm.grid_utils`` (legacy teehr is frozen; ADR-0015).
 """
+import uuid
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Optional, Protocol, Tuple
@@ -77,7 +78,14 @@ class FileWeightsStore:
             mask = pc.and_(pc.equal(weights[GRID_NAME], pair[GRID_NAME]), pc.equal(weights[LAYER], pair[LAYER]))
             filesystem, path = self._path(pair[GRID_NAME], pair[LAYER])
             filesystem.create_dir(str(PurePosixPath(path).parent), recursive=True)
-            pq.write_table(weights.filter(mask), path, filesystem=filesystem)
+            if not isinstance(filesystem, fs.LocalFileSystem):
+                # An object store put is atomic
+                pq.write_table(weights.filter(mask), path, filesystem=filesystem)
+                continue
+            # Renamed into place, so a reader never sees a half-written file
+            tmp = f"{path}.{uuid.uuid4().hex}.tmp"
+            pq.write_table(weights.filter(mask), tmp, filesystem=filesystem)
+            filesystem.move(tmp, path)
 
 
 @dataclass(frozen=True)

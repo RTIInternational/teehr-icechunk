@@ -144,9 +144,9 @@ def load_weights(path: str | Path) -> GridWeights:
         return GridWeights(matrix, f["rows"], f["cols"], f["location_keys"].astype(object), layers)
 
 
-def step_columns(steps: pd.Index, dim: str, lead_names: dict | None = None) -> dict[str, np.ndarray]:
-    """Output columns of each step: its value_time, a forecast's reference_time and member, and with ``lead_names``
-    its variable_name by lead."""
+def step_columns(steps: pd.Index, dim: str, lead_windows: dict | None = None) -> dict[str, np.ndarray]:
+    """Output columns of each step: its value_time, a forecast's reference_time and member, and with ``lead_windows``
+    (hours each lead's value covers) the window it covers, ``period_start`` to ``period_end`` (its value_time)."""
     if not isinstance(steps, pd.MultiIndex):
         return {"value_time": steps.values}
     cycles = steps.get_level_values(dim)
@@ -157,13 +157,15 @@ def step_columns(steps: pd.Index, dim: str, lead_names: dict | None = None) -> d
     if MEMBER in steps.names:
         # teehr's member is a string
         columns["member"] = steps.get_level_values(MEMBER).astype(str).values
-    if lead_names is not None:
-        columns["variable_name"] = steps.get_level_values(steps.names[-1]).map(lead_names).values.astype(str)
+    if lead_windows is not None:
+        hours = steps.get_level_values(steps.names[-1]).map(lead_windows)
+        columns["period_start"] = columns["value_time"] - pd.to_timedelta(np.asarray(hours), unit="h").values
+        columns["period_end"] = columns["value_time"]
     return columns
 
 
 def block_tasks(batch: pd.Index, da: xr.DataArray, dim: str, fixed: dict,
-                lead_names: dict | None = None) -> list[BlockTask]:
+                lead_windows: dict | None = None) -> list[BlockTask]:
     """The batch as rectangular blocks of ``isel`` positions, with each block's step columns.
 
     Forecast members sharing their cycles and leads form one block, so a chunk holding every member is read once.
@@ -180,7 +182,7 @@ def block_tasks(batch: pd.Index, da: xr.DataArray, dim: str, fixed: dict,
         levels = [list(cycles), *([sorted(set(block_members))] if MEMBER in fixed else []), list(leads)]
         steps = pd.MultiIndex.from_product(levels, names=batch.names)
         selection = {name: positions(da[name], level) for name, level in zip(batch.names, levels)}
-        tasks.append(BlockTask(selection, step_columns(steps, dim, lead_names)))
+        tasks.append(BlockTask(selection, step_columns(steps, dim, lead_windows)))
     return tasks
 
 
@@ -215,7 +217,8 @@ class ZonalWork:
     - ``da``: a lazily opened grid variable with ``dim``, the ``fixed`` dims (a forecast's member and lead), ``y_dim``
       and ``x_dim``. Each worker process receives it pickled with its store.
     - ``staging_dir``: holds ``weights.npz``, saved by the parent.
-    - ``lead_names``: a forecast variable named by the window each lead covers (see ``step_columns``).
+    - ``lead_windows``: hours each lead's value covers, for a forecast variable covering windows (see
+      ``step_columns``).
     - ``kernel_kwargs``: ``mean_areal_block`` settings (``min_coverage``, ``scale``, ``offset``, ``constants``).
     - ``child_parameters``: a child run's parameters besides its segment (the client's stage and arguments).
     """
@@ -229,7 +232,7 @@ class ZonalWork:
     staging_dir: str
     task_memory_gb: float
     outputs: SegmentOutputs
-    lead_names: dict | None = None
+    lead_windows: dict | None = None
     kernel_kwargs: dict = field(default_factory=dict)
     child_parameters: dict = field(default_factory=dict)
 
@@ -249,7 +252,7 @@ class ZonalWork:
             da, steps, self.fixed, weights.rows, weights.cols, weights.location_keys.size,
             dim=self.dim, y_dim=self.y_dim, x_dim=self.x_dim, task_memory_gb=self.task_memory_gb,
         )
-        tasks = [t for batch in plan.batches for t in block_tasks(batch, da, self.dim, self.fixed, self.lead_names)]
+        tasks = [t for batch in plan.batches for t in block_tasks(batch, da, self.dim, self.fixed, self.lead_windows)]
         kwargs = dict(
             y_dim=self.y_dim, x_dim=self.x_dim, chunk_shape=plan.chunk_shape, max_slice_steps=MAX_SLICE_STEPS,
             **self.kernel_kwargs,

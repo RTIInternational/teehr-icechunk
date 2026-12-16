@@ -1,7 +1,6 @@
 """Mean areal values of a lazily opened grid over polygons, on any runner (the ``[mean-areal]`` extra).
 
-The caller opens the grid, reads the polygons' weights from its weights store and names the values
-(``vocabulary.resolve_teehr_mapping``). Then, in the parent:
+The caller opens the grid and reads the polygons' weights from its weights store. Then, in the parent:
 
 1. ``stage_weights`` stages the weights for the segments;
 2. ``zonal_work`` finds the written steps in the run's window;
@@ -10,7 +9,11 @@ The caller opens the grid, reads the polygons' weights from its weights store an
    segment succeeded (as the control plane's ``ShardOutputs``).
 
 A child run reopens the grid, builds the same work with ``zonal_work(..., segment=segment)`` and calls it on the
-segment. Nothing here knows the caller's tables, layers or repos.
+segment.
+
+Rows are neutral: each polygon's ``location_key`` (and ``layer``), ``value_time``, a forecast's ``reference_time`` and
+``member``, ``value``, and for values covering windows that vary by lead, ``period_start`` and ``period_end``. What
+the values are called (dataset, variable, unit) is the outputs' business; nothing here knows the caller's tables.
 """
 import logging
 from pathlib import Path
@@ -20,11 +23,11 @@ import pyarrow as pa
 import xarray as xr
 
 from teehr_icechunk import zonal
-from teehr_icechunk.grid_spec import GridSpec
+from teehr_icechunk.grid_spec import GridSpec, time_method, window_hours
 from teehr_icechunk.mean_areal_plan import area_weights, written_forecast_steps, written_steps
 from teehr_icechunk.outputs import SegmentOutputs
+from teehr_icechunk.repo_const import WINDOWED_CELL_METHODS
 from teehr_icechunk.segments import Runner, Segment, SegmentResult, raise_failed
-from teehr_icechunk.vocabulary import TeehrMapping, lead_variable_names
 from teehr_icechunk.weights import GridWeights, build_weights_matrix
 
 logger = logging.getLogger(__name__)
@@ -50,7 +53,6 @@ def stage_weights(grid_da: xr.DataArray, weights: pa.Table | pd.DataFrame, stagi
 def zonal_work(
     grid_da: xr.DataArray,
     spec: GridSpec,
-    mapping: TeehrMapping,
     outputs: SegmentOutputs,
     staging_dir: str | Path,
     *,
@@ -59,6 +61,9 @@ def zonal_work(
     start=None,
     end=None,
     segment: Segment | None = None,
+    scale: float = 1.0,
+    offset: float = 0.0,
+    windowed: bool | None = None,
     min_coverage: float = 0.9,
     task_memory_gb: float = 2.0,
     constants: dict | None = None,
@@ -69,9 +74,10 @@ def zonal_work(
     Built the same way in the parent and, with its ``segment`` (which clips the window), in each child.
 
     - ``grid_da``: CF-decoded, with a CRS and the spec's dims; ``spec`` gives its append and fixed dims.
-    - ``mapping``: names the values (``variable_name``, ``unit_name``) and converts them; a forecast variable named
-      by the interval each lead covers gets each lead's name.
-    - ``constants``: more columns with one value for every row, e.g. a legacy ``configuration_name``.
+    - ``scale``, ``offset``: applied to the means (``value * scale + offset``), e.g. a unit conversion.
+    - ``windowed``: whether a forecast's values cover windows (``grid_spec.window_hours``), so rows carry them and
+      leads covering none (lead 0) are skipped. None takes it from the variable's CF ``cell_methods`` along time.
+    - ``constants``: more columns with one value for every row.
     - ``child_parameters``: what a child run needs besides its segment to rebuild this work.
     """
     dim = spec.append_dim
@@ -79,28 +85,23 @@ def zonal_work(
         start = segment.start if start is None else max(pd.Timestamp(start), segment.start)
         end = segment.end if end is None else min(pd.Timestamp(end), segment.end)
     fixed = {d: grid_da[d].values for d in spec.fixed_dims}
-    lead_names = None
+    lead_windows = None
     if fixed:
         written = written_forecast_steps(grid_da, dim, fixed, start, end)
-        if mapping.variable is None:
-            # Named by the interval each lead covers; leads covering none (lead 0) are skipped
+        if windowed is None:
+            windowed = time_method(grid_da.attrs) in WINDOWED_CELL_METHODS
+        if windowed:
             lead_dim = list(fixed)[-1]
-            lead_names = lead_variable_names(fixed[lead_dim], mapping, grid_da.attrs)
-            written = written[written.get_level_values(lead_dim).isin(list(lead_names))]
-    elif mapping.variable is None:
-        raise ValueError(f"'{grid_da.name}' is named by forecast step interval, but the grid has no leads.")
+            lead_windows = window_hours(fixed[lead_dim], grid_da.attrs)
+            written = written[written.get_level_values(lead_dim).isin(list(lead_windows))]
     else:
         written = written_steps(grid_da, dim, start, end)[dim].to_index()
     if len(written) == 0:
         return None
-    columns = {"unit_name": mapping.unit.name}
-    if mapping.variable is not None:
-        columns["variable_name"] = mapping.variable.name
     return zonal.ZonalWork(
         grid_da, written, dim, fixed, y_dim, x_dim, str(staging_dir), task_memory_gb, outputs,
-        lead_names=lead_names,
-        kernel_kwargs={"min_coverage": min_coverage, "scale": mapping.scale, "offset": mapping.offset,
-                       "constants": {**(constants or {}), **columns}},
+        lead_windows=lead_windows,
+        kernel_kwargs={"min_coverage": min_coverage, "scale": scale, "offset": offset, "constants": constants or {}},
         child_parameters=dict(child_parameters or {}),
     )
 
