@@ -77,7 +77,7 @@ def runner(args: FanOutInput, deployment: str, retries: int = 0) -> Runner:
     ``retries`` applies to segments run in this process, e.g. 1 to match a child flow's retry.
     """
     if args.max_child_runs:
-        return PrefectRunner(deployment, args.max_child_runs, args.child_job_variables, retries=retries)
+        return PrefectRunner(deployment, args.max_child_runs, retries=retries, job_variables=args.child_job_variables)
     return InProcessRunner(retries)
 
 

@@ -81,3 +81,13 @@ def test_a_single_unit_runs_in_the_parent(monkeypatch):
     work = Recorded()
     results = ic_prefect.PrefectRunner("d", max_parallel=4).run(work, SEGMENTS[:1])
     assert work.ran == SEGMENTS[:1] and results[0].error is None
+
+
+def test_runner_from_a_runs_arguments():
+    """``max_child_runs`` fans out with the run's child job variables; 0 runs segments in this process."""
+    args = SimpleNamespace(max_child_runs=3, child_job_variables={"cpu": 4})
+    runner = ic_prefect.runner(args, "process-gridded-segment/hub", retries=1)
+    assert isinstance(runner, ic_prefect.PrefectRunner)
+    assert (runner.max_parallel, runner.job_variables, runner.retries) == (3, {"cpu": 4}, 1)
+    in_process = ic_prefect.runner(SimpleNamespace(max_child_runs=0, child_job_variables={}), "d", retries=1)
+    assert in_process.retries == 1 and not isinstance(in_process, ic_prefect.PrefectRunner)
