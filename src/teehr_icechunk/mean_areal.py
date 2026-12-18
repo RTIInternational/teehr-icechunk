@@ -115,7 +115,7 @@ def run_mean_areal(work: zonal.ZonalWork, runner: Runner, segment_steps: int) ->
 
     def adopt(result: SegmentResult):
         if result.error is None:
-            work.outputs.adopt(result.segment, result.segment.select(work.written, work.dim))
+            work.outputs.adopt(result.segment, result.segment.select(work.written, work.dim), result.attempt)
 
     try:
         raise_failed(runner.run(work, segments, on_done=adopt))
