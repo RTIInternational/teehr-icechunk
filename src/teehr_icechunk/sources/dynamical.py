@@ -12,7 +12,7 @@ import icechunk as ic
 import rioxarray  # noqa: F401 (rio accessor)
 import xarray as xr
 
-from teehr_icechunk import grid_utils as gu
+from teehr_icechunk import read
 from teehr_icechunk import repo_const as rc
 from teehr_icechunk.grid_spec import GridSpec, open_grid_dataset, read_grid_spec
 from teehr_icechunk.vocabulary import MM_PER_S, TeehrMapping, Variable
@@ -73,7 +73,7 @@ def open_dynamical_grid(
     bucket, prefix = resolve_stac_icechunk(stac_collection_url, asset)
     storage = ic.s3_storage(bucket=bucket, prefix=prefix, region=region, anonymous=True, endpoint_url=endpoint_url)
     # Virtual collections reference public source buckets; their containers are authorized anonymously
-    session = gu.open_repo_for_reading(storage).readonly_session(branch=branch)
+    session = read.open_repo(storage).readonly_session(branch=branch)
     logger.info(f"Opened {bucket}/{prefix} at snapshot {session.snapshot_id}.")
     spec = read_grid_spec(session.store, override={
         rc.APPEND_DIM_ATTR: append_dim,

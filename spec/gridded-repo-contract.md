@@ -1,14 +1,12 @@
 # Gridded Repo Contract
 
-Last updated: 2026-11-22 (moved here from teehr-cloud-core's `docs/gridded-repo-contract.md`)
+Last updated: 2026-12-17 (one reader, `teehr_icechunk.read`)
 
 What a gridded Icechunk repo stores, so the code that writes it (teehr-icechunk) and the readers
 (teehr-icechunk's readers, teehr-cloud-core's xpublish-api, notebooks and outside users) agree.
 
-The names below are defined in two places that must stay in step:
-
-- `src/teehr_icechunk/repo_const.py` in this repo
-- `xpublish-api/src/provider.py` in teehr-cloud-core, until it imports this package's reader
+The names below are defined in `src/teehr_icechunk/repo_const.py`. `teehr_icechunk.read` reads repos by them, and
+teehr-cloud-core's xpublish-api and notebook client use that reader rather than copies.
 
 ## Two shapes
 

@@ -55,10 +55,15 @@ def plan_segments(times: pd.DatetimeIndex, time_origin: pd.Timestamp, time_step:
 
 @dataclass(frozen=True)
 class SegmentResult:
-    """A segment's outcome; ``error`` is None when it succeeded."""
+    """A segment's outcome; ``error`` is None when it succeeded.
+
+    ``attempt``: which attempt finished it, when a runner's queue may give a segment to another worker while an
+    earlier attempt is still writing (the outputs commit that attempt's rows); 0 otherwise.
+    """
 
     segment: Segment
     error: str | None = None
+    attempt: int = 0
 
 
 class SegmentWork(Protocol):
