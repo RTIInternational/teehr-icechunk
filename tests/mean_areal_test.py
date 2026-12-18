@@ -13,7 +13,7 @@ from teehr_icechunk import repo_const as rc
 from teehr_icechunk.grid_spec import GridSpec
 from teehr_icechunk.grid_utils import restore_grid_mapping_attrs
 from teehr_icechunk.outputs import ParquetOutputs
-from teehr_icechunk.segments import InProcessRunner, Segment
+from teehr_icechunk.segments import InProcessRunner, Segment, SegmentResult
 from teehr_icechunk.weights import WEIGHTS_SCHEMA, FileWeightsStore, weights_table
 
 DIM = rc.REFERENCE_TIME
@@ -132,6 +132,25 @@ def test_a_run_commits_once(tmp_path):
     assert len(rows) == 45 * 2 and set(rows.location_key) == {"a", "b"}
     # Committed files stay: they are the output, or the caller removes them with its staging directory
     assert len(list((tmp_path / "out").glob("segment-*"))) == 2
+
+
+def test_outputs_adopt_the_attempt_that_finished_each_segment(tmp_path):
+    """A runner whose queue may give a segment to a second worker says which attempt finished it."""
+    work, outputs = _analysis_run(tmp_path, None, start=TIMES[3])
+    adopted = {}
+    outputs.adopt = lambda segment, steps, attempt=0: adopted.update({segment: attempt})
+
+    class QueueRunner:
+        def run(self, work, segments, on_done=None):
+            results = []
+            for segment in segments:
+                work(segment)
+                results.append(SegmentResult(segment, attempt=2))
+                on_done(results[-1])
+            return results
+
+    mean_areal.run_mean_areal(work, QueueRunner(), 24)
+    assert len(adopted) == 2 and set(adopted.values()) == {2}
 
 
 def test_a_failed_segment_fails_the_run_and_commits_nothing(tmp_path, monkeypatch):
