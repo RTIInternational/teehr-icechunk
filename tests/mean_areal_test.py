@@ -153,6 +153,14 @@ def test_outputs_adopt_the_attempt_that_finished_each_segment(tmp_path):
     assert len(adopted) == 2 and set(adopted.values()) == {2}
 
 
+def test_parquet_outputs_refuse_a_second_attempt(tmp_path):
+    """ParquetOutputs keeps one folder per segment, so it can't keep a retry's rows apart."""
+    outputs = ParquetOutputs(str(tmp_path / "staging"))
+    segment = Segment(pd.Timestamp(TIMES[0]), pd.Timestamp(TIMES[1]))
+    with pytest.raises(ValueError, match="one folder per segment"):
+        outputs.adopt(segment, pd.DatetimeIndex(TIMES[:2]), attempt=1)
+
+
 def test_a_failed_segment_fails_the_run_and_commits_nothing(tmp_path, monkeypatch):
     """A segment that fails leaves the target as it was: nothing is committed and every staged row is removed."""
     loads = []

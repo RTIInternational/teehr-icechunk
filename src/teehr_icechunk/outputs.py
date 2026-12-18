@@ -79,7 +79,11 @@ class ParquetOutputs:
         os.replace(tmp, path)
 
     def adopt(self, segment: Segment, steps: pd.Index, attempt: int = 0) -> None:
-        # One folder per segment: its runners never have two attempts writing at once
+        if attempt:
+            raise ValueError(
+                "ParquetOutputs keeps one folder per segment: run it with a runner whose "
+                "attempts never overlap (in process, Prefect), not a shard queue"
+            )
         self.adopted[segment] = steps
 
     def commit(self) -> None:
