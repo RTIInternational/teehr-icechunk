@@ -10,6 +10,7 @@ import xarray as xr
 import zarr
 
 from teehr_icechunk import grid_utils as gu
+from teehr_icechunk import read
 from teehr_icechunk import time_grid as tg
 from teehr_icechunk.grid_spec import GridSpec, read_grid_spec
 from teehr_icechunk.models import BuildOverviewsDataInput, OVERVIEW_CHUNK_SIZE
@@ -30,7 +31,7 @@ def open_repo(args: BuildOverviewsDataInput) -> ic.Repository:
         **args.s3_storage_kwargs
     )
     source = getattr(args, "source", None)
-    return gu.open_repo_for_reading(storage, source.credentials() if source else None)
+    return read.open_repo(storage, source.credentials() if source else None)
 
 
 def build_overviews(
