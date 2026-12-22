@@ -43,7 +43,7 @@ def build_icechunk_s3_storage(bucket: str, prefix: str, **kwargs) -> ic.storage.
     return ic.s3_storage(bucket=bucket, prefix=prefix, **kwargs)
 
 
-def _resolve_virtual_chunk_credentials(
+def virtual_chunk_credentials(
     url_prefix: str,
     credentials_kwargs: dict = {"anonymous": True}
 ) -> ic.Credentials | None:
@@ -127,7 +127,7 @@ def configure_icechunk_s3_repo(
         store=_virtual_chunk_store(url_prefix, **(vc_store_kwargs or {}))
     )
     config.set_virtual_chunk_container(container)
-    vc_credentials = _resolve_virtual_chunk_credentials(url_prefix, vc_credentials_kwargs or {"anonymous": True})
+    vc_credentials = virtual_chunk_credentials(url_prefix, vc_credentials_kwargs or {"anonymous": True})
 
     if ic.Repository.exists(storage):
         logger.info(f"Existing IceChunk repository found at bucket: {dest_bucket}, prefix: {prefix}. Opening repository.")
@@ -169,17 +169,6 @@ def read_data_group(store: ic.IcechunkStore) -> str:
     except (zarr.errors.GroupNotFoundError, FileNotFoundError):
         return DATA_GROUP_PATH
     return attrs.get(DATA_GROUP_ATTR, DATA_GROUP_PATH)
-
-
-def open_repo_for_reading(storage: ic.storage.Storage, vc_credentials_kwargs: dict | None = None) -> ic.Repository:
-    """Open a repo with read access to its virtual chunk containers, anonymous unless credentials are given."""
-    config = ic.Repository.fetch_config(storage)
-    containers = config.virtual_chunk_containers if config else {}
-    authorize = {
-        prefix: _resolve_virtual_chunk_credentials(prefix, vc_credentials_kwargs or {"anonymous": True})
-        for prefix in (containers or {})
-    }
-    return ic.Repository.open(storage, authorize_virtual_chunk_access=authorize)
 
 
 def create_encoding_config(

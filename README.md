@@ -27,7 +27,17 @@ Extras add file formats and features:
 | `[prefect]` | running segments of a job as Prefect child flow runs (fan-out across pods) |
 | `[all]` | all of the above except `[prefect]` |
 
-The base install reads datasets and their layout, with no workflow orchestrator, teehr or Spark dependency.
+The base install reads datasets and their layout, with no workflow orchestrator, teehr or Spark dependency:
+
+```python
+import icechunk as ic
+from teehr_icechunk import read
+
+repo = read.open_repo(ic.s3_storage(bucket="my-bucket", prefix="repos/my_repo", from_env=True))
+store = repo.readonly_session("main").store
+ds = read.open_data(store, written_only=True, chunks="auto")  # the steps that hold data
+info = read.repo_info(store)  # grid, variables (with TEEHR names) and the span written
+```
 
 ## The dataset layout
 

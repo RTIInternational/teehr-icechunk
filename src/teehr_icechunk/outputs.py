@@ -34,8 +34,9 @@ class SegmentOutputs(Protocol):
     def add(self, segment: Segment, part: int, table: pa.Table) -> None:
         """Write one block's rows; ``part`` numbers the segment's blocks."""
 
-    def adopt(self, segment: Segment, steps: pd.Index) -> None:
-        """Take over a finished segment's rows, holding ``steps``, for the commit."""
+    def adopt(self, segment: Segment, steps: pd.Index, attempt: int = 0) -> None:
+        """Take over a finished segment's rows, holding ``steps``, for the commit: those of ``attempt``, the one
+        that finished it (``SegmentResult.attempt``)."""
 
     def commit(self) -> None:
         """Make every adopted segment's rows part of the target, in one commit."""
@@ -77,7 +78,12 @@ class ParquetOutputs:
         pq.write_table(table, tmp)
         os.replace(tmp, path)
 
-    def adopt(self, segment: Segment, steps: pd.Index) -> None:
+    def adopt(self, segment: Segment, steps: pd.Index, attempt: int = 0) -> None:
+        if attempt:
+            raise ValueError(
+                "ParquetOutputs keeps one folder per segment: run it with a runner whose "
+                "attempts never overlap (in process, Prefect), not a shard queue"
+            )
         self.adopted[segment] = steps
 
     def commit(self) -> None:

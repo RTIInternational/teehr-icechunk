@@ -50,7 +50,7 @@ jobs:
           import importlib, sys
           base = ["repo_const", "data_status", "packed_encoding", "concurrency", "time_grid", "grid_spec",
                   "grid_utils", "sources", "models", "segments", "refs", "overviews", "grib_index",
-                  "vocabulary", "sources.nwm.catalog"]
+                  "vocabulary", "read", "sources.nwm.catalog"]
           for name in base:
               importlib.import_module(f"teehr_icechunk.{name}")
           heavy = {"virtualizarr", "obstore", "obspec_utils", "pyproj", "rioxarray", "rasterio", "scipy", "geopandas",
