@@ -19,6 +19,11 @@ logger = logging.getLogger(__name__)
 AVERAGING_BYTES_PER_PIXEL = 25
 # Steps averaged at once, which caps those copies whatever the batch size
 MAX_SLICE_STEPS = 256
+# Bytes per output row (a zone at a step) while a block's rows are built and written: their columns, and the
+# writer's checked, sorted and per-month copies (e.g. teehr-core's TimeseriesOutputs.add). Measured on
+# 831,777 zones (2026-12-23): a 15-step block peaked at 5.8 GB per worker; at this figure a block fits its
+# worker's budget (1.5x task_memory_gb plus the weights). Small layers are barely affected.
+OUTPUT_BYTES_PER_ROW = 300
 
 
 def written_steps(da: xr.DataArray, dim: str, start: datetime | None = None, end: datetime | None = None) -> xr.DataArray:
@@ -103,7 +108,7 @@ def plan_reads(
     A batch holds whole inner chunks along the append axis (forecasts: the lead axis), so no chunk is decoded
     twice, and whole shards when they fit; members stored in one chunk are read together. Only the chunks
     holding weighted pixels are read, one chunk row at a time (``chunk_reads``), so a batch's size is set by its
-    largest read.
+    largest read and by its output rows, one per zone and step.
     """
     layout = chunk_layout(da)
     lead_dim = list(fixed)[-1] if fixed else dim
@@ -117,7 +122,8 @@ def plan_reads(
     budget = task_memory_gb * 1e9
 
     def batch_bytes(steps: int) -> int:
-        per_step = read_pixels * da.dtype.itemsize * 2 + read_weighted * da.dtype.itemsize + 16 * n_zones
+        per_step = (read_pixels * da.dtype.itemsize * 2 + read_weighted * da.dtype.itemsize
+                    + (16 + OUTPUT_BYTES_PER_ROW) * n_zones)
         return int(steps * per_step + min(steps, MAX_SLICE_STEPS) * read_weighted * AVERAGING_BYTES_PER_PIXEL)
 
     # The smallest read: one inner chunk along the lead (or append) axis, for every member read together

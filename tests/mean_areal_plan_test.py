@@ -4,7 +4,7 @@ import pandas as pd
 import xarray as xr
 
 from teehr_icechunk import repo_const as rc
-from teehr_icechunk.mean_areal_plan import cycle_batches, plan_reads
+from teehr_icechunk.mean_areal_plan import OUTPUT_BYTES_PER_ROW, cycle_batches, plan_reads
 
 TIMES = pd.date_range("2020-01-01", periods=20, freq="h")
 CYCLES = pd.date_range("2026-10-01", periods=2, freq="6h")
@@ -53,6 +53,13 @@ def test_sparse_pixels_get_bigger_batches():
 
     dense = np.meshgrid(np.arange(0, 40, 4), np.arange(0, 32, 4), indexing="ij")
     assert steps_per_batch(*PIXELS) > steps_per_batch(dense[0].ravel(), dense[1].ravel())
+
+
+def test_batches_leave_room_for_their_output_rows():
+    """A batch's output rows (one per zone and step) fit the budget with its reads."""
+    n_zones, task_memory_gb = 1_000, 1e-3
+    plan = _plan(_analysis((1, 8, 8)), TIMES, {}, *PIXELS, n_zones=n_zones, task_memory_gb=task_memory_gb)
+    assert max(len(batch) for batch in plan.batches) <= task_memory_gb * 1e9 // (OUTPUT_BYTES_PER_ROW * n_zones)
 
 
 def test_members_in_one_chunk_are_batched_together():
