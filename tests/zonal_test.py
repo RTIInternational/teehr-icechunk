@@ -141,6 +141,20 @@ def test_forecast_segments_equal_the_kernel(tmp_path):
     assert (got.period_end == got.value_time).all() and (hours == lead.map(lead_windows)).all()
 
 
+
+def test_workers_are_budgeted_for_an_oversized_block(tmp_path, monkeypatch):
+    """A block over task_memory_gb budgets each worker process for the block, not the task budget."""
+    budgets = []
+    resolve = zonal.resolve_budget
+    monkeypatch.setattr(zonal, "resolve_budget", lambda **kw: budgets.append(kw["memory_per_process"]) or resolve(**kw))
+    da, weights = _analysis(), _weights((16, 12))
+    work = zonal.ZonalWork(da, TIMES, "time", {}, "y", "x", str(tmp_path), task_memory_gb=1e-9,
+                           outputs=_stage(tmp_path, weights))
+    work(zonal.plan_zonal_segments(da, TIMES, "time", segment_steps=24)[0])
+    held = budgets[0] - zonal._weights_bytes(zonal.load_weights(tmp_path / zonal.WEIGHTS_FILE))
+    assert held > int(1.5 * 1e-9 * 1e9)
+
+
 def test_a_rerun_segment_replaces_its_parts(tmp_path):
     """Parts left by an earlier attempt are removed before a segment runs again."""
     da, weights = _analysis(), _weights((16, 12))

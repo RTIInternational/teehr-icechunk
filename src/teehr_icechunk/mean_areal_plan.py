@@ -19,11 +19,11 @@ logger = logging.getLogger(__name__)
 AVERAGING_BYTES_PER_PIXEL = 25
 # Steps averaged at once, which caps those copies whatever the batch size
 MAX_SLICE_STEPS = 256
-# Bytes per output row (a zone at a step) while a block's rows are built and written: their columns, and the
-# writer's checked, sorted and per-month copies (e.g. teehr-core's TimeseriesOutputs.add). Measured on
-# 831,777 zones (2026-12-23): a 15-step block peaked at 5.8 GB per worker; at this figure a block fits its
-# worker's budget (1.5x task_memory_gb plus the weights). Small layers are barely affected.
-OUTPUT_BYTES_PER_ROW = 300
+# Copies of a block's rows a worker holds while building and writing them: numpy columns, the Arrow table and the
+# writer's checked, sorted and per-month copies (e.g. teehr-core's TimeseriesOutputs.add). Measured on 831,777 zones
+# (2026-12-23): 30-byte rows in 15-step blocks peaked at 5.8 GB per worker; at this factor such a block fits its
+# worker's budget (1.5x task_memory_gb plus the weights).
+OUTPUT_COPIES = 10
 
 
 def written_steps(da: xr.DataArray, dim: str, start: datetime | None = None, end: datetime | None = None) -> xr.DataArray:
@@ -67,10 +67,26 @@ def area_weights(weights_df: pd.DataFrame, da: xr.DataArray, y_dim: str) -> pd.S
 
 @dataclass(frozen=True)
 class ReadPlan:
-    """Batches of steps, and the grid's (row, column) chunk size, so only chunks with weighted pixels are read."""
+    """Batches of steps, the grid's (row, column) chunk size, so only chunks with weighted pixels are read, and the
+    largest batch's estimated peak bytes (over ``task_memory_gb`` when one read block is)."""
 
     batches: list[pd.Index]
     chunk_shape: tuple[int, int] | None
+    peak_bytes: int
+
+
+def output_row_bytes(location_keys: np.ndarray, step_columns: dict[str, np.ndarray],
+                     layers: np.ndarray | None = None, constants: dict | None = None) -> int:
+    """Arrow bytes of one output row: its location key (and layer), step columns, constants and float64 value."""
+    def width(values) -> float:
+        values = np.asarray(values)
+        if values.dtype.kind not in "OUS":
+            return values.dtype.itemsize
+        sample = values[:: max(1, values.size // 10_000)]
+        return 4 + (float(np.mean([len(str(v)) for v in sample])) if sample.size else 0)
+
+    columns = [location_keys, *step_columns.values(), *([layers] if layers is not None else [])]
+    return int(np.ceil(sum(width(c) for c in columns) + sum(width([v]) for v in (constants or {}).values()) + 8))
 
 
 def chunk_layout(da: xr.DataArray) -> dict[str, tuple[int, int]]:
@@ -102,13 +118,14 @@ def plan_reads(
     y_dim: str,
     x_dim: str,
     task_memory_gb: float,
+    row_bytes: int,
 ) -> ReadPlan:
     """Batches from the grid's storage layout and ``task_memory_gb``.
 
     A batch holds whole inner chunks along the append axis (forecasts: the lead axis), so no chunk is decoded
     twice, and whole shards when they fit; members stored in one chunk are read together. Only the chunks
     holding weighted pixels are read, one chunk row at a time (``chunk_reads``), so a batch's size is set by its
-    largest read and by its output rows, one per zone and step.
+    largest read and by its output rows, one per zone and step, of ``row_bytes`` each (``output_row_bytes``).
     """
     layout = chunk_layout(da)
     lead_dim = list(fixed)[-1] if fixed else dim
@@ -123,7 +140,7 @@ def plan_reads(
 
     def batch_bytes(steps: int) -> int:
         per_step = (read_pixels * da.dtype.itemsize * 2 + read_weighted * da.dtype.itemsize
-                    + (16 + OUTPUT_BYTES_PER_ROW) * n_zones)
+                    + (16 + OUTPUT_COPIES * row_bytes) * n_zones)
         return int(steps * per_step + min(steps, MAX_SLICE_STEPS) * read_weighted * AVERAGING_BYTES_PER_PIXEL)
 
     # The smallest read: one inner chunk along the lead (or append) axis, for every member read together
@@ -149,7 +166,7 @@ def plan_reads(
         logger.info(f"Reading the {used} spatial chunk(s) holding weighted pixels, in {len(reads)} read(s) per batch.")
     steps_per_batch = max(len(batch) for batch in batches)
     logger.info(f"Read plan: {len(batches)} batch(es) of up to {steps_per_batch} step(s).")
-    return ReadPlan(batches, chunk_shape)
+    return ReadPlan(batches, chunk_shape, batch_bytes(steps_per_batch))
 
 
 def read_size(selection: slice | np.ndarray) -> int:

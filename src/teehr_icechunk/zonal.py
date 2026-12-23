@@ -24,7 +24,7 @@ from shapely.geometry import box
 from teehr_icechunk import time_grid as tg
 from teehr_icechunk.concurrency import map_blocking, resolve_budget, run_sync, use_process_pool
 from teehr_icechunk.mean_areal_kernel import BlockTask, mean_areal_block
-from teehr_icechunk.mean_areal_plan import MAX_SLICE_STEPS, chunk_layout, plan_reads, positions
+from teehr_icechunk.mean_areal_plan import MAX_SLICE_STEPS, chunk_layout, output_row_bytes, plan_reads, positions
 from teehr_icechunk.outputs import SegmentOutputs
 from teehr_icechunk.repo_const import MEMBER
 from teehr_icechunk.segments import Segment, segment_slots
@@ -291,17 +291,19 @@ class ZonalWork:
             return stats
         weights = load_weights(Path(self.staging_dir) / WEIGHTS_FILE)
         da = self.da.transpose(self.dim, *self.fixed, self.y_dim, self.x_dim)
+        row_bytes = output_row_bytes(weights.location_keys, step_columns(steps[:1], self.dim, self.lead_windows),
+                                     weights.layers, self.kernel_kwargs.get("constants"))
         plan = plan_reads(
             da, steps, self.fixed, weights.rows, weights.cols, weights.location_keys.size,
-            dim=self.dim, y_dim=self.y_dim, x_dim=self.x_dim, task_memory_gb=self.task_memory_gb,
+            dim=self.dim, y_dim=self.y_dim, x_dim=self.x_dim, task_memory_gb=self.task_memory_gb, row_bytes=row_bytes,
         )
         tasks = [t for batch in plan.batches for t in block_tasks(batch, da, self.dim, self.fixed, self.lead_windows)]
         kwargs = dict(
             y_dim=self.y_dim, x_dim=self.x_dim, chunk_shape=plan.chunk_shape, max_slice_steps=MAX_SLICE_STEPS,
             **self.kernel_kwargs,
         )
-        # A worker holds the weights and up to ~1.5x its task budget while averaging
-        task_bytes = int(1.5 * self.task_memory_gb * 1e9)
+        # A worker holds the weights and up to ~1.5x its batch (at least the task budget) while averaging and writing
+        task_bytes = int(1.5 * max(self.task_memory_gb * 1e9, plan.peak_bytes))
         budget = resolve_budget(memory_per_process=task_bytes + _weights_bytes(weights))
         processes = min(budget.processes, len(tasks)) if use_process_pool(len(tasks), budget.processes, min_items=2) else 0
         initargs = (da, str(Path(self.staging_dir) / WEIGHTS_FILE))
