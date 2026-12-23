@@ -35,6 +35,10 @@ logger = logging.getLogger(__name__)
 WEIGHTS_FILE = "weights.npz"
 # Equal-area CRS for comparing polygon areas
 EQUAL_AREA_CRS = "EPSG:6933"
+# Polygons per coverage batch, and a worker's peak for one (~0.6 GB for 1.5 M cells; nested basins cover several
+# times more)
+COVERAGE_BATCH = 2000
+COVERAGE_BATCH_BYTES = 3 * 1024**3
 
 
 def weights_for_grid(
@@ -97,14 +101,57 @@ def _pixel_coverage(grid: xr.DataArray, zones: gpd.GeoDataFrame) -> pd.DataFrame
     """exactextract's coverage of each (zone, pixel) pair, with row/col on the full grid.
 
     The grid is a zero-filled 2-D copy, so weights depend only on geometry (exactextract skips NaN cells) and its
-    window reads don't touch the source.
+    window reads don't touch the source. Zones run in batches of ``COVERAGE_BATCH`` across worker processes; a
+    zone's weights depend only on its own geometry, so the rows are the same however they're split.
     """
     grid = grid.isel({d: 0 for d in grid.dims if d not in ("x", "y")}, drop=True)
     grid = grid.copy(data=np.zeros(grid.shape, dtype="float32")).rio.write_crs(grid.rio.crs)
-    # A column named "id" is read as the OGR feature id, so the keys go under a private name
-    vec = gpd.GeoDataFrame({"_zone_key": zones[LOCATION_KEY].values}, geometry=zones.geometry.values, crs=zones.crs)
-    result = exact_extract(rast=grid, vec=vec, ops=["cell_id", "coverage"], include_cols=["_zone_key"],
-                           output="pandas")
+    geometry = zones.geometry.values
+    batches = [gpd.GeoDataFrame({"_zone": np.arange(i, min(i + COVERAGE_BATCH, len(zones)))},
+                                geometry=geometry[i:i + COVERAGE_BATCH], crs=zones.crs)
+               for i in range(0, len(zones), COVERAGE_BATCH)]  # fmt: skip
+    # A worker holds the zero grid and a batch's cells, first as per-zone lists
+    budget = resolve_budget(memory_per_process=2 * grid.nbytes + COVERAGE_BATCH_BYTES)
+    processes = min(budget.processes, len(batches)) if use_process_pool(len(batches), budget.processes,
+                                                                        min_items=2) else 0  # fmt: skip
+    if not processes:
+        _init_coverage(grid)
+    logger.info(f"Coverage of {len(zones)} polygon(s) in {len(batches)} batch(es), "
+                f"{processes or 'no'} worker process(es).")
+    done = logged = 0
+
+    def progress(_: int, result: tuple) -> None:
+        """Log each tenth of the polygons done."""
+        nonlocal done, logged
+        done += result[0]
+        if 10 * done // len(zones) > logged:
+            logged = 10 * done // len(zones)
+            logger.info(f"Coverage: {done} of {len(zones)} polygon(s).")
+
+    results = run_sync(map_blocking(
+        _coverage_batch, batches, workers=max(1, processes or 1), processes=processes,
+        initializer=_init_coverage if processes else None, initargs=(grid,) if processes else (),
+        on_complete=progress,
+    ))
+    _WORKER.pop("grid", None)
+    zone, rows, cols, coverage = (np.concatenate([r[k] for r in results]) for k in range(1, 5))
+    return pd.DataFrame({
+        LOCATION_KEY: zones[LOCATION_KEY].to_numpy(dtype=object)[zone],
+        "row": rows,
+        "col": cols,
+        "fraction_covered": coverage,
+    })
+
+
+def _init_coverage(grid: xr.DataArray) -> None:
+    _WORKER["grid"] = grid
+
+
+def _coverage_batch(vec: gpd.GeoDataFrame) -> tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """One batch's coverage: its polygon count, then each weight's zone position, row, column and fraction."""
+    grid = _WORKER["grid"]
+    # A column named "id" is read as the OGR feature id, so zones go by position
+    result = exact_extract(rast=grid, vec=vec, ops=["cell_id", "coverage"], include_cols=["_zone"], output="pandas")
     # One row per zone holding lists of cells; a zone intersecting nothing gives a single null row
     result = result.explode(["cell_id", "coverage"]).dropna(subset=["cell_id", "coverage"])
     cell_id = result["cell_id"].to_numpy(dtype=np.int64)
@@ -118,12 +165,8 @@ def _pixel_coverage(grid: xr.DataArray, zones: gpd.GeoDataFrame) -> pd.DataFrame
     if x_values[0] > x_values[-1]:
         x_values = x_values[::-1]
     rows, cols = rowcol(grid.rio.transform(), x_values[cell_id % width], y_values[cell_id // width])
-    return pd.DataFrame({
-        LOCATION_KEY: result["_zone_key"].to_numpy(dtype=object),
-        "row": np.asarray(rows, dtype=np.int64),
-        "col": np.asarray(cols, dtype=np.int64),
-        "fraction_covered": result["coverage"].to_numpy(dtype=np.float32),
-    })
+    return (len(vec), result["_zone"].to_numpy(dtype=np.int64), np.asarray(rows, dtype=np.int64),
+            np.asarray(cols, dtype=np.int64), result["coverage"].to_numpy(dtype=np.float32))
 
 
 def save_weights(path: str | Path, weights: GridWeights) -> None:
@@ -284,7 +327,7 @@ def _weights_bytes(weights: GridWeights) -> int:
                + 64 * weights.location_keys.size)
 
 
-# A worker's grid and weights, set once by _init_worker
+# A worker's grid and weights, set once by _init_worker (or its zero grid, by _init_coverage)
 _WORKER: dict = {}
 
 
