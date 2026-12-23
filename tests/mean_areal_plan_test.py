@@ -4,7 +4,8 @@ import pandas as pd
 import xarray as xr
 
 from teehr_icechunk import repo_const as rc
-from teehr_icechunk.mean_areal_plan import cycle_batches, plan_reads
+from teehr_icechunk import zonal
+from teehr_icechunk.mean_areal_plan import OUTPUT_COPIES, cycle_batches, output_row_bytes, plan_reads
 
 TIMES = pd.date_range("2020-01-01", periods=20, freq="h")
 CYCLES = pd.date_range("2026-10-01", periods=2, freq="6h")
@@ -30,9 +31,10 @@ def _forecast(member_chunk):
     return da
 
 
-def _plan(da, written, fixed, rows, cols, n_zones, dim="time", task_memory_gb=1.0):
+def _plan(da, written, fixed, rows, cols, n_zones, dim="time", task_memory_gb=1.0, row_bytes=30):
     return plan_reads(
-        da, written, fixed, rows, cols, n_zones, dim=dim, y_dim="y", x_dim="x", task_memory_gb=task_memory_gb
+        da, written, fixed, rows, cols, n_zones, dim=dim, y_dim="y", x_dim="x", task_memory_gb=task_memory_gb,
+        row_bytes=row_bytes,
     )
 
 
@@ -53,6 +55,34 @@ def test_sparse_pixels_get_bigger_batches():
 
     dense = np.meshgrid(np.arange(0, 40, 4), np.arange(0, 32, 4), indexing="ij")
     assert steps_per_batch(*PIXELS) > steps_per_batch(dense[0].ravel(), dense[1].ravel())
+
+
+def test_batches_leave_room_for_their_output_rows():
+    """A batch's output rows (one per zone and step) fit the budget with its reads."""
+    n_zones, row_bytes, task_memory_gb = 1_000, 30, 1e-3
+    plan = _plan(_analysis((1, 8, 8)), TIMES, {}, *PIXELS, n_zones=n_zones, task_memory_gb=task_memory_gb,
+                 row_bytes=row_bytes)
+    steps = max(len(batch) for batch in plan.batches)
+    assert steps <= task_memory_gb * 1e9 // (OUTPUT_COPIES * row_bytes * n_zones)
+    assert plan.peak_bytes <= task_memory_gb * 1e9
+
+
+def test_output_rows_are_as_wide_as_their_columns():
+    """A forecast's rows carry its reference time, member and window too, so they're wider than an analysis'."""
+    keys = np.array(["cat-123456", "cat-654321"], dtype=object)
+    analysis = output_row_bytes(keys, zonal.step_columns(TIMES[:1], "time"))
+    assert analysis == (4 + 10) + 8 + 8  # key, value_time, value
+    steps = pd.MultiIndex.from_product([CYCLES[:1], MEMBERS[:1], LEADS[:1]],
+                                       names=[rc.REFERENCE_TIME, rc.MEMBER, rc.LEAD_TIME])
+    forecast = output_row_bytes(keys, zonal.step_columns(steps, rc.REFERENCE_TIME, {0: 3}))
+    assert forecast == analysis + 8 + (4 + 1) + 2 * 8  # reference_time, member, period_start and period_end
+
+
+def test_an_oversized_read_block_reports_its_size():
+    """The smallest block (one chunk) still runs when over the budget, and the plan says how big it is."""
+    plan = _plan(_analysis((2, 8, 8)), TIMES, {}, *PIXELS, n_zones=1_000, task_memory_gb=1e-9)
+    assert max(len(batch) for batch in plan.batches) == 2
+    assert plan.peak_bytes > 1e-9 * 1e9
 
 
 def test_members_in_one_chunk_are_batched_together():
