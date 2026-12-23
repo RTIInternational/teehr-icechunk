@@ -192,6 +192,16 @@ def test_weights_index_the_stored_grid(ascending):
     assert np.isclose(bowtie.fraction_covered.sum(), 0.5)
 
 
+def test_weights_are_the_same_in_batches(monkeypatch):
+    """Polygons split into batches across worker processes give the same weights as one batch."""
+    whole = zonal.weights_for_grid(_grid(False), _polygons(), x_dim="longitude", y_dim="latitude", key="id")
+    monkeypatch.setattr(zonal, "COVERAGE_BATCH", 1)
+    batched = zonal.weights_for_grid(_grid(False), _polygons(), x_dim="longitude", y_dim="latitude", key="id")
+    order = ["location_key", "row", "col"]
+    pd.testing.assert_frame_equal(whole.sort_values(order).reset_index(drop=True),
+                                  batched.sort_values(order).reset_index(drop=True))
+
+
 def test_duplicate_polygon_keys_are_refused():
     """Two polygons with one key would mix their weights."""
     polygons = _polygons()
