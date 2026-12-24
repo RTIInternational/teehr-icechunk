@@ -20,10 +20,10 @@ AVERAGING_BYTES_PER_PIXEL = 25
 # Steps averaged at once, which caps those copies whatever the batch size
 MAX_SLICE_STEPS = 256
 # Copies of a block's rows a worker holds while building and writing them: numpy columns, the Arrow table and the
-# writer's checked, sorted and per-month copies (e.g. teehr-core's TimeseriesOutputs.add). Measured on 831,777 zones
-# (2026-12-23): 30-byte rows in 15-step blocks peaked at 5.8 GB per worker; at this factor such a block fits its
-# worker's budget (1.5x task_memory_gb plus the weights).
-OUTPUT_COPIES = 10
+# writer's (teehr-core's TimeseriesOutputs.add writes rows in key order as they come). Measured on 200,000 zones
+# (2026-12-23): a 31-byte row took 61-84 bytes in all (338-413 with the old sorting writer), so about 2 copies beyond
+# the sums and reads; 3 leaves headroom.
+OUTPUT_COPIES = 3
 
 
 def written_steps(da: xr.DataArray, dim: str, start: datetime | None = None, end: datetime | None = None) -> xr.DataArray:
