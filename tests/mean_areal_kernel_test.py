@@ -114,6 +114,19 @@ def test_block_scale_and_constants(lazy_grid):
     )
 
 
+
+def test_rows_come_in_key_order(lazy_grid):
+    """Rows come zone by zone, each zone's steps by reference time, value time and member: in key order."""
+    data, da = lazy_grid
+    times = da.time.values
+    steps = {"value_time": np.tile(times, 2), "reference_time": np.full(12, times[0]),
+             "member": np.repeat(np.array(["0", "1"]), 6)}
+    weights, _ = _expected(data, _weights(9, 7), 1.0)
+    df = mean_areal_block(da, weights, "y", "x", step_columns=steps, min_coverage=0.5).to_pandas()
+    keys = ["location_key", "reference_time", "value_time", "member"]
+    pd.testing.assert_frame_equal(df, df.sort_values(keys).reset_index(drop=True))
+    assert len(df) and not df.duplicated(keys).any()
+
 def test_block_rejects_misaligned_step_columns(lazy_grid):
     """Step columns must describe every step of the block."""
     _, da = lazy_grid

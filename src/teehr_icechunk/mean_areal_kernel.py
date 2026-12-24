@@ -16,6 +16,9 @@ from teehr_icechunk.weights import (
 
 # Value column of the output
 VALUE = "value"
+# Step columns in the order a zone's rows come out: TEEHR's timeseries key after the series key, so rows are written
+# without sorting
+STEP_ORDER = ("reference_time", "value_time", "member")
 
 
 def chunk_reads(
@@ -80,7 +83,8 @@ def mean_areal_block(
       since a coverage-weighted mean is linear.
     - ``constants``: columns with one value for every row, e.g. ``variable_name``.
 
-    Each row is a zone's ``location_key`` (and ``layer``, when the weights have them), its step columns and ``value``.
+    Each row is a zone's ``location_key`` (and ``layer``, when the weights have them), its step columns and ``value``,
+    zone by zone in the weights' order (by layer, then key), each zone's steps in ``STEP_ORDER``.
     """
     step_dims = [d for d in da.dims if d not in (y_dim, x_dim)]
     da = da.transpose(*step_dims, y_dim, x_dim)
@@ -111,12 +115,16 @@ def mean_areal_block(
             sums[:, s:s + max_slice_steps] += part_sums
             missing_weight[:, s:s + max_slice_steps] += part_missing
 
-    values = weighted_means_from_sums(sums, missing_weight, total_weight, min_coverage).ravel() * scale + offset
+    # Zone by zone (zones are sorted by layer and key), each zone's steps in STEP_ORDER
+    order = np.lexsort([np.asarray(step_columns[c]) for c in reversed(STEP_ORDER) if c in step_columns])
+    means = weighted_means_from_sums(sums, missing_weight, total_weight, min_coverage)
+    values = means.T[:, order].ravel() * scale + offset
     keep = ~np.isnan(values)
-    columns = {name: np.repeat(np.asarray(column), n_zones)[keep] for name, column in step_columns.items()}
-    columns[LOCATION_KEY] = np.tile(weights.location_keys, n_steps)[keep]
+    zone = np.repeat(np.arange(n_zones), n_steps)[keep]
+    columns = {name: np.tile(np.asarray(column)[order], n_zones)[keep] for name, column in step_columns.items()}
+    columns[LOCATION_KEY] = pa.array(weights.location_keys, pa.string()).take(zone)
     if weights.layers is not None:
-        columns[LAYER] = np.tile(weights.layers, n_steps)[keep]
+        columns[LAYER] = pa.array(weights.layers, pa.string()).take(zone)
     columns[VALUE] = values[keep]
     table = pa.table(columns)
     for name, value in (constants or {}).items():
